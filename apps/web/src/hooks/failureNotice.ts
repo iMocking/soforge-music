@@ -1,10 +1,9 @@
 /**
  * 失败口径的一次性提示（toast 侧），不是 hook：模块级函数 + 会话内去重表。
  *
- * 为什么需要它：后端缺席 / 被限流时，播放器会**静默**回落到本地演示 8 首（`store/playerStore.ts`
- * 的 `loadCatalog` 注释），取流 429 时又只会让 `#soAudio` 永远停在 0:00。两种情况下界面都在
- * 「说谎」——用户看到的列表像真曲库，看到的播放态像能播。演示集冒充真曲库比多一枚提示更糟，
- * 所以这里把失败说清楚，并且**按类别去重**：同一次会话里同一类失败只弹一次，
+ * 为什么需要它：后端缺席 / 被限流时，播放器的曲库保持为空（不再回落到任何本地演示数据，
+ * `store/playerStore.ts` 的 `loadCatalog` 注释），取流 429 时又只会让 `#soAudio` 永远停在 0:00。
+ * 两种情况下界面都需要把失败说清楚，并且**按类别去重**：同一次会话里同一类失败只弹一次，
  * 不在每次 store 写入、每次重渲染、每次重试失败时重复轰炸。
  *
  * 文案口径：短句、「·」分隔、只说确实知道的事。
@@ -49,20 +48,20 @@ export function catalogNoticeKind(failure: FailureInfo | null | undefined): Noti
   return 'other';
 }
 
-/** 曲库失败的一句话：先说「现在看到的是演示集」，再说失败原因 */
+/** 曲库失败的一句话：说明失败类别与重试提示，不再声称有本地演示集兜底 */
 export function catalogNoticeCopy(failure: FailureInfo | null | undefined): string {
   const kind = catalogNoticeKind(failure);
   if (kind === 'rate-limited') {
     const secs = secondsOf(failure?.retryAfterMs);
     return secs
-      ? `曲库被限流 · 当前是本地演示集 · ${secs} 秒后可重试`
-      : '曲库被限流 · 当前是本地演示集 · 稍后可重试';
+      ? `曲库被限流 · ${secs} 秒后可重试`
+      : '曲库被限流 · 稍后可重试';
   }
   if (kind === 'offline') {
-    return '连不上音源服务 · 当前是本地演示集';
+    return '连不上音源服务 · 曲库暂未加载';
   }
   const reason = failure?.copy?.trim();
-  return reason ? `曲库装载失败 · 当前是本地演示集 · ${reason}` : '曲库装载失败 · 当前是本地演示集';
+  return reason ? `曲库装载失败 · ${reason}` : '曲库装载失败';
 }
 
 /**
@@ -73,6 +72,62 @@ export function notifyCatalogFailure(failure: FailureInfo | null | undefined): b
   const kind = catalogNoticeKind(failure);
   if (!claim(`catalog:${kind}`)) return false;
   toast(catalogNoticeCopy(failure), 'disc');
+  return true;
+}
+
+/** 播放队列同步失败（拉取/上传）的一次性说明：本机队列始终保留，失败只影响账号同步 */
+export function queueSyncNoticeCopy(input: {
+  kind: 'rate-limited' | 'offline' | 'other';
+  message?: string;
+  retryAfterMs?: number | null;
+}): string {
+  if (input.kind === 'rate-limited') {
+    const secs = secondsOf(input.retryAfterMs);
+    return secs
+      ? `播放队列同步被限流 · ${secs} 秒后可重试 · 队列仍保存在本机`
+      : '播放队列同步被限流 · 稍后可重试 · 队列仍保存在本机';
+  }
+  if (input.kind === 'offline') return '播放队列同步失败 · 连不上音源服务 · 队列仍保存在本机';
+  const reason = input.message?.trim();
+  return reason
+    ? `播放队列同步失败 · ${reason} · 队列仍保存在本机`
+    : '播放队列同步失败 · 队列仍保存在本机';
+}
+
+export function notifyQueueSyncFailure(input: {
+  kind: 'rate-limited' | 'offline' | 'other';
+  message?: string;
+  retryAfterMs?: number | null;
+}): boolean {
+  if (!claim(`queue:${input.kind}`)) return false;
+  toast(queueSyncNoticeCopy(input), 'queue');
+  return true;
+}
+
+/** 歌单同步失败（拉取/上传）的一次性说明：本机歌单始终保留，失败只影响账号同步 */
+export function playlistSyncNoticeCopy(input: {
+  kind: 'rate-limited' | 'offline' | 'other';
+  message?: string;
+  retryAfterMs?: number | null;
+}): string {
+  if (input.kind === 'rate-limited') {
+    const secs = secondsOf(input.retryAfterMs);
+    return secs
+      ? `歌单同步被限流 · ${secs} 秒后可重试 · 歌单仍保存在本机`
+      : '歌单同步被限流 · 稍后可重试 · 歌单仍保存在本机';
+  }
+  if (input.kind === 'offline') return '歌单同步失败 · 连不上音源服务 · 歌单仍保存在本机';
+  const reason = input.message?.trim();
+  return reason ? `歌单同步失败 · ${reason} · 歌单仍保存在本机` : '歌单同步失败 · 歌单仍保存在本机';
+}
+
+export function notifyPlaylistSyncFailure(input: {
+  kind: 'rate-limited' | 'offline' | 'other';
+  message?: string;
+  retryAfterMs?: number | null;
+}): boolean {
+  if (!claim(`playlist:${input.kind}`)) return false;
+  toast(playlistSyncNoticeCopy(input), 'list');
   return true;
 }
 

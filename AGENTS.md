@@ -59,8 +59,9 @@ npm run dev:console               # 同上一条，dev:all 的 [console] 腿用�
 `src/router/routes.tsx` 时也是同一个地方）。
 
 - **`cmd/migration` 和 `cmd/seed` 是空 `func main() {}` 占位。** schema 的真源是
-  `internal/store/models.go` + `Store.Migrate()`（`internal/store/store.go:44`，只有 `User` / `Track` /
-  `Favorite` 三张表），执行入口是 `go run ./cmd/api -migrate`。别去那两个目录加迁移逻辑。
+  `internal/store/models.go` + `Store.Migrate()`（`internal/store/store.go:44`，`User` / `Track` /
+  `Favorite` / `Playlist` / `PlaylistTrack` / `Queue` / `QueueItem` 七张表），执行入口是 `go run ./cmd/api -migrate`。
+  别去那两个目录加迁移逻辑；改模型后要建表也走 `-migrate`（对真库跑 DDL 先问）。
 - **端口只有一个来源**：`config/config.yaml`（本机覆盖 `config/config.local.yaml` 不入库），`cmd/api` 与两个
   Vite 工程读同一份。新增端口加 `app.<name>port` 键，且 **yaml 键名必须与 Go `App` 结构体的 tag 同名**
   （`adminport` ↔ `App.AdminPort`）；键名错配不会报错，字段静默是 0，于是代理指向 0 端口。

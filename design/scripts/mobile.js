@@ -250,8 +250,8 @@
     var w = host.clientWidth || $('#mWave').clientWidth || 320;
     /* 窄机身里 6.2px/根会挤成一片，下限压到 44 根保证读得出节奏 */
     var n = Math.max(44, Math.min(120, Math.round(w / 6.2)));
-    var src = track().wave, seed = 0;
-    for (var c = 0; c < track().id.length; c++) seed += track().id.charCodeAt(c);
+    var src = track().wave;
+    if (window.SM_VIZ) SM_VIZ.envelope(src);   /* 暂停时柱高回落到这条包络，而不是趴平 */
     host.innerHTML = '';
     waveEls = [];
     var frag = document.createDocumentFragment();
@@ -260,8 +260,6 @@
       var b = document.createElement('span');
       b.className = 'wave__bar';
       b.style.height = (16 + v * 84) + '%';
-      b.style.setProperty('--wd', Math.round(1050 + hash01(i, seed) * 1500) + 'ms');
-      b.style.setProperty('--wdl', -Math.round(hash01(i, seed + 7) * 2600) + 'ms');
       frag.appendChild(b);
       waveEls.push(b);
     }
@@ -269,23 +267,84 @@
     buildWaveLine(w, src);
     paintWave(true);
   }
-  function buildWaveLine(w, src) {
-    var n = Math.max(36, Math.min(110, Math.round(w / 9)));
-    var top = [], bot = [];
+  /* 波浪线 = 贴着基线的单侧脊线，几何与律动口径同 scripts/app.js（那边有逐条实测注释）。
+     机身 `--wave-h: 40px`，采样点上限压到 110 根，避免窄屏上峰被抹成一片。 */
+  var RIDGE = { base: 92, rest: 2, cut: 0.55, dead: 10, shape: 50, pow: 1.35, max: 84, liveMin: 0.86, liveSpan: 0.62, beat: 5 };
+  function ridgeScale(i, n, bands) {
+    if (!bands) return 1;
+    var pos = n > 1 ? i / (n - 1) * (bands.length - 1) : 0;
+    var k = Math.floor(pos), f = pos - k, b1 = Math.min(bands.length - 1, k + 1);
+    return RIDGE.liveMin + RIDGE.liveSpan * (bands[k] + (bands[b1] - bands[k]) * f);
+  }
+  /* 包络 → 离基线多高：cut 以下只给 dead 那一截缓坡，以上按 pow 陡升（见 app.js 同段注释） */
+  function ridgeRelief(v) {
+    if (v <= RIDGE.cut) return (v / RIDGE.cut) * RIDGE.dead;
+    return RIDGE.dead + Math.pow((v - RIDGE.cut) / (1 - RIDGE.cut), RIDGE.pow) * RIDGE.shape;
+  }
+  function ridgePoints(n, src, seed, bands, lift) {
+    var pts = [];
     for (var i = 0; i < n; i++) {
-      var v = src[Math.floor(i / n * src.length)];
-      var x = i / (n - 1) * 1000, a = 7 + v * 41;
-      top.push([x, 50 - a]);
-      bot.push([x, 50 + a]);
+      var v = Math.min(1, Math.max(0, src[Math.floor(i / n * src.length)] || 0));
+      var jit = 1 + (hash01(i, seed) * 2 - 1) * 0.12;
+      var a = (RIDGE.rest + ridgeRelief(v) * jit) * ridgeScale(i, n, bands);
+      pts.push([i / (n - 1) * 1000, RIDGE.base - Math.min(RIDGE.max, a) - (lift || 0)]);
     }
-    var d = smoothPath(top) + ' ' + smoothPath(bot.reverse());
-    $('#mWavePathIdle').setAttribute('d', d);
-    $('#mWavePathPlay').setAttribute('d', d);
+    return pts;
+  }
+  function ridgeYAt(pts, ratio) {
+    if (!pts.length) return RIDGE.base;
+    var pos = Math.max(0, Math.min(1, ratio)) * (pts.length - 1);
+    var i = Math.floor(pos), f = pos - i, b = Math.min(pts.length - 1, i + 1);
+    return pts[i][1] + (pts[b][1] - pts[i][1]) * f;
+  }
+  var RIDGE_BANDS = 12;
+  function ridgeLevels(t) {
+    var spb = 60 / 96, bp = (t / spb) % 1;
+    var kick = Math.pow(1 - Math.min(1, bp / 0.34), 2.6);
+    var swell = 0.5 + 0.5 * Math.sin(t * 0.55);
+    var out = [];
+    for (var b = 0; b < RIDGE_BANDS; b++) {
+      var w = 0.4 + 0.6 * (1 - b / (RIDGE_BANDS - 1));
+      out.push(Math.max(0, Math.min(1, 0.26 + 0.46 * swell * w + kick * w * 0.66 + 0.1 * Math.sin(t * 2.1 + b * 0.9))));
+    }
+    return out;
+  }
+  var ridgeN = 0, ridgeSeed = 0, ridgeStatic = true;
+  function buildWaveLine(w, src) {
+    ridgeN = Math.max(36, Math.min(110, Math.round(w / 9)));
+    ridgeSeed = ridgeSeedOf();
+    if (!src || !src.length) return;
+    $('#mWavePathIdle').setAttribute('d', smoothPath(ridgePoints(ridgeN, src, ridgeSeed, null, 0)));
+    ridgeStatic = false;
+    paintWaveLine(null, 0);
+  }
+  function ridgeSeedOf() {
+    var id = String(track().id || ''), seed = 0;
+    for (var c = 0; c < id.length; c++) seed += id.charCodeAt(c);
+    return seed;
+  }
+  function paintWaveLine(bands, lift) {
+    var t = track(), src = t.wave;
+    if (!ridgeN || !src || !src.length) return;
+    var play = ridgePoints(ridgeN, src, ridgeSeed, bands, lift);
+    $('#mWavePathPlay').setAttribute('d', smoothPath(play));
+    $('#mWaveHead').setAttribute('cy', ridgeYAt(play, t.dur ? state.time / t.dur : 0).toFixed(1));
+  }
+  function paintWaveRidge(t) {
+    if (state.wave !== 'line' || state.motion) return;
+    /* 同 app.js:367：画布接管这一行时，吃合成电平的 SVG 停在最后一帧。 */
+    var vd = document.documentElement.dataset;
+    if (vd.viz === 'now' && vd.vizLive === '1') return;
+    if (!state.playing) { if (!ridgeStatic) { paintWaveLine(null, 0); ridgeStatic = true; } return; }
+    ridgeStatic = false;
+    var spb = 60 / 96;
+    paintWaveLine(ridgeLevels(t), Math.pow(1 - Math.min(1, (t % spb) / spb), 2.6) * RIDGE.beat);
   }
   var lastPlayed = -1, lastLineX = -1;
   function paintWave(force) {
     var t = track(), ratio = t.dur ? state.time / t.dur : 0, lx = ratio * 1000;
     if (force || Math.abs(lx - lastLineX) > 0.6) {
+      if (window.SM_VIZ) SM_VIZ.progress(ratio);   /* 频谱柱的已播/未播分界跟着同一根播放头走 */
       $('#mWaveClipRect').setAttribute('width', lx.toFixed(1));
       $('#mWaveHead').setAttribute('cx', lx.toFixed(1));
       $('#mWaveHeadBar').setAttribute('x1', lx.toFixed(1));
@@ -757,6 +816,8 @@
         }
       }
     }
+    /* 波浪线的律动逐帧重画 `d`，与桌面端同一套口径 */
+    paintWaveRidge(ts / 1000);
     requestAnimationFrame(loop);
   }
 

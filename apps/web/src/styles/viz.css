@@ -1,0 +1,42 @@
+/* ==========================================================================
+   SOFORGE MUSIC · 频谱可视化（Canvas 2D）挂载层
+   移植自 design/styles/viz.css，只留落码那一个挂载位。
+   这一层只管「画布摆在哪、多大、什么时候存在」；颜色与律动全在
+   lib/spectrumViz.ts 里按令牌解析——canvas 不吃 var()，所以本层不定义自己的颜色变量，
+   避免同一批强调色在 JS 与 CSS 各存一份副本。
+   ========================================================================== */
+
+.viz {
+  position: relative; min-height: 0;
+}
+.viz canvas { display: block; width: 100%; height: 100%; }
+
+/* ---------- 音浪那一行：频谱就是它本身 ----------
+   画布是 `.wave` 里 `.wave__bars` 的兄弟（WaveProgress.tsx），于是高度、左右缩进、
+   窄档（player.css:593 把 `--wave-h` 改到 34px）全部由那一行自己给，这里只需要一个
+   与 `.wave__bars` 同高的块。content-box 仍然要：base.css 的全局 border-box 会把父级
+   纵向留白算进这 46px 里。
+   默认 **不显示**，等内核确认读到真谱（`data-viz-live="1"`）才接管；设计稿那一版靠实验台的
+   `data-viz` 轴选挂载位，apps/web 没有这个开关（只有一个位置），所以这一闸并到 live 上——
+   两个状态互斥，静态柱与画布永远不会同时占一行的高度。 */
+.viz--now { display: none; box-sizing: content-box; height: var(--wave-h); }
+html[data-viz-live="1"] .viz--now { display: block; }
+.viz--now canvas { border-radius: var(--r-lg); }
+
+/* fx 关掉时炫彩层一并消失（与 tokens.css 的 html[data-fx="off"] 同一条闸）。
+   配套的那半边在宿主里：SpectrumCanvas 看到 `!store.fx` 会把 data-viz-live 落回 0，
+   于是静态柱回来顶着这一行——只隐藏画布不交还接管权，这一行会同时没有柱子和画布。 */
+html[data-fx="off"] .viz { display: none; }
+/* 频谱接管那一刻，CSS 那排静态柱让位。反过来（读不到谱、降到停画、波浪线形态）静态柱回来，
+   这一行始终看得见律动与已播底色——seek 不在这一行，在右栏那根进度线 `.slider--seek`。 */
+html[data-viz-live="1"] .wave__bars { display: none; }
+/* 波浪线形态仍然是 SVG 包络那一套，画布整块撤下——由既有那条
+   `html[data-wave="line"] .wave__bars { display: none }`（player.css:259）盖住静态柱。 */
+html[data-wave="line"] .viz--now { display: none; }
+
+/* 窄档收一档圆角：46px 行高配 20px 半径在 34px 行高上会读成一颗胶囊。
+   设计稿那条规则写在 `.mapp`（手机页独立文档）上，落码只有一张页面，于是跟着
+   `--wave-h` 那个断点走（player.css:593 同一条件）。 */
+@media (max-width: 720px) {
+  .viz--now canvas { border-radius: var(--r-sm); }
+}

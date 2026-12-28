@@ -89,6 +89,17 @@ export function IconSprite() {
           <path d="M4 6.5h16M4 12h16M4 17.5h11" />
         </g>
       </symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24">
+        <g fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round">
+          <path d="M12 5.5v13M5.5 12h13" />
+        </g>
+      </symbol>
+      <symbol id="i-edit" viewBox="0 0 24 24">
+        <g fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M4.4 19.6l.9-3.4 9.7-9.7a1.9 1.9 0 0 1 2.7 0l.8.8a1.9 1.9 0 0 1 0 2.7l-9.7 9.7-3.4.9Z" />
+          <path d="M14.2 7.4l3.2 3.2" />
+        </g>
+      </symbol>
       <symbol id="i-volume" viewBox="0 0 24 24">
         <g fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
           <path d="M4 9.5h3L11.5 6v12L7 14.5H4z" fill="currentColor" stroke="none" />
@@ -230,6 +241,72 @@ export function IconSprite() {
           <path d="M12 3l7.5 3v6c0 4.4-3.1 7.9-7.5 9-4.4-1.1-7.5-4.6-7.5-9V6z" />
           <path d="M8.8 12.2l2.2 2.2 4.2-4.4" strokeLinecap="round" />
         </g>
+      </symbol>
+      <symbol id="i-user" viewBox="0 0 24 24">
+        <g fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <circle cx="12" cy="8.4" r="3.9" />
+          <path d="M4.9 20.2c.7-3.8 3.6-5.8 7.1-5.8s6.4 2 7.1 5.8" />
+        </g>
+      </symbol>
+      <symbol id="i-mail" viewBox="0 0 24 24">
+        <g fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="3.2" y="5.6" width="17.6" height="12.8" rx="2.9" />
+          <path d="M4.6 8.4l6.3 4.7a1.9 1.9 0 0 0 2.2 0l6.3-4.7" />
+        </g>
+      </symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24">
+        <g fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M10.7 4.3L2.9 17.7A1.6 1.6 0 0 0 4.3 20.1h15.4a1.6 1.6 0 0 0 1.4-2.4L13.3 4.3a1.55 1.55 0 0 0-2.6 0Z" />
+          <path d="M12 9.7v4.1" />
+          <path d="M12 17.1h.01" />
+        </g>
+      </symbol>
+      <symbol id="i-info" viewBox="0 0 24 24">
+        <g fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+          <circle cx="12" cy="12" r="8.4" />
+          <path d="M12 11.3v4.9" />
+          <path d="M12 7.9h.01" />
+        </g>
+      </symbol>
+      <symbol id="i-logout" viewBox="0 0 24 24">
+        <g fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M9.6 20.4H6.1A1.9 1.9 0 0 1 4.2 18.5V5.5a1.9 1.9 0 0 1 1.9-1.9h3.5" />
+          <path d="M15.7 8.4l4.3 3.6-4.3 3.6" />
+          <path d="M20 12h-9.4" />
+        </g>
+      </symbol>
+      <symbol id="i-monitor" viewBox="0 0 24 24">
+        <g fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="3.2" y="4.6" width="17.6" height="11.6" rx="2.5" />
+          <path d="M9 19.9h6" />
+          <path d="M12 16.2v3.7" />
+        </g>
+      </symbol>
+      <symbol id="i-crown" viewBox="0 0 24 24">
+        <path
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          d="M3.5 7.4l3.7 3.1 3.2-5.3a1.95 1.95 0 0 1 3.2 0l3.2 5.3 3.7-3.1-1.9 10.3a1.6 1.6 0 0 1-1.6 1.3H7a1.6 1.6 0 0 1-1.6-1.3L3.5 7.4Z"
+        />
+      </symbol>
+      <symbol id="i-flag" viewBox="0 0 24 24">
+        <g fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M5.6 20.6V4.4" />
+          <path d="M5.6 5.4l11.2-1.8a1.5 1.5 0 0 1 1.7 1.9l-1.7 5.9a1.5 1.5 0 0 1-1.7 1L5.6 9.8" />
+        </g>
+      </symbol>
+      <symbol id="i-chevron-right" viewBox="0 0 24 24">
+        <path
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.9"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          d="M9.6 5.5L16.1 12l-6.5 6.5"
+        />
       </symbol>
     </svg>
   );

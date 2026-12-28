@@ -49,6 +49,9 @@ export function ShowcasePage() {
        并显式写回氛围档虚化——只删内联会落回出厂 --art-blur: 8px，规范板会带上海报观感 */
     root.dataset.poster = 'off';
     delete root.dataset.view;
+    /* 频谱接管标志也要落回：规范板的声波轨道演示用的就是 .wave__bars，
+       带著播放器页留下的 1 进来会让那排柱子被隐藏（播放器侧卸载本会交还，这里不依赖顺序） */
+    root.dataset.vizLive = '0';
     root.style.setProperty('--art-blur', `${AMBIENT_BLUR_PX}px`);
     root.setAttribute('data-theme', theme);
     root.setAttribute('data-accent', accent);

@@ -282,3 +282,61 @@ describe('audioEngine · 传输与音量', () => {
     expect(window.__soforgeAudio?.ctx).toBe(engine.getContext());
   });
 });
+
+describe('audioEngine · 分带频谱（readSpectrum）', () => {
+  /** 建好图并交出 analyser 桩，便于按帧改写谱形 */
+  async function started() {
+    const el = mountAudio();
+    const engine = await freshEngine();
+    engine.attach(el);
+    engine.loadTrack('t1', '/audio/t1.mp3');
+    await engine.ensureStarted();
+    const analyser = engine.getAnalyserNode() as unknown as {
+      getByteFrequencyData: (out: Uint8Array) => void;
+    };
+    return { engine, analyser };
+  }
+
+  it('没有 analyser 时返回 false 且不写缓冲区（交给上层回落）', async () => {
+    const engine = await freshEngine();
+    const out = new Float32Array(12).fill(0.7);
+    expect(engine.readSpectrum(out)).toBe(false);
+    expect(out[0]).toBeCloseTo(0.7, 5);
+  });
+
+  it('桩谱「低频最响」：逐档拿到互不相等的读数，最低档远高于最高档', async () => {
+    const { engine } = await started();
+    const out = new Float32Array(12);
+    expect(engine.readSpectrum(out)).toBe(true);
+    for (const v of Array.from(out)) {
+      expect(v).toBeGreaterThanOrEqual(0);
+      expect(v).toBeLessThanOrEqual(1);
+    }
+    /* 桩谱在 bin 307 之后就是 0（≈7.2kHz 以上没内容），高频档自然塌到 0 */
+    expect(out[0]).toBeGreaterThan(0);
+    expect(out[0]).toBeGreaterThan(out[11]);
+    /* 12 档不能读成同一个值——那等于又退回「整排齐动」 */
+    expect(new Set(Array.from(out).map((v) => v.toFixed(3))).size).toBeGreaterThan(1);
+  });
+
+  it('平坦谱经斜率补偿后高频档更响——分带不是简单取均值', async () => {
+    const { engine, analyser } = await started();
+    analyser.getByteFrequencyData = (buf: Uint8Array) => buf.fill(128);
+    const out = new Float32Array(12);
+    expect(engine.readSpectrum(out)).toBe(true);
+    for (let i = 1; i < out.length; i++) expect(out[i]).toBeGreaterThan(out[i - 1]);
+    /* 空缓冲区不抛，返回 false */
+    expect(engine.readSpectrum(new Float32Array(0))).toBe(false);
+  });
+
+  it('换一帧谱就换一档读数：律动拿得到真实变化而非静止常数', async () => {
+    const { engine, analyser } = await started();
+    const out = new Float32Array(12);
+    analyser.getByteFrequencyData = (buf: Uint8Array) => buf.fill(20);
+    engine.readSpectrum(out);
+    const quiet = Float32Array.from(out);
+    analyser.getByteFrequencyData = (buf: Uint8Array) => buf.fill(200);
+    engine.readSpectrum(out);
+    expect(out[0]).toBeGreaterThan(quiet[0]);
+  });
+});

@@ -22,7 +22,7 @@
  *     「已经唱完」，比空数组更误导。
  */
 
-import { albumOf, type Album, type LyricLine, type Track, type TrackSpec } from '../data/music';
+import type { LyricLine, Track, TrackSpec } from '../data/music';
 import { ApiError, describeApiError, streamUrl, trackKey, type ApiTrack } from './api';
 import { hash01, waveSeed } from './wave';
 
@@ -30,7 +30,7 @@ import { hash01, waveSeed } from './wave';
    占位文案：缺席字段一律给「诚实的中性值」，不编造看起来像数据的东西
    ========================================================================== */
 
-/** 后端没给 album 时的兜底（本地曲目走 ALBUMS 表，远端见 albumFaceOf） */
+/** 后端没给 album 时的兜底（远端与本地非远端曲目统一走这个中性值） */
 export const UNKNOWN_ALBUM = '未知专辑';
 export const UNKNOWN_TITLE = '未知曲目';
 export const UNKNOWN_ARTIST = '未知歌手';
@@ -53,7 +53,7 @@ export const PREVIEW_SUFFIX = '仅试听片段';
 export interface RemoteMeta {
   /** 原始响应，source / id / detailUrl / attribution / license / previewOnly 都从这里取 */
   api: ApiTrack;
-  /** `trackKey(api)`，即 `source:id`，与本地 t1..t8 的裸 id 不撞车 */
+  /** `trackKey(api)`，即 `source:id`，与本地裸 id 不撞车 */
   key: string;
   /** `/api/v1/tracks/:id/stream` 取流地址，接线时直接喂 audioEngine */
   stream: string;
@@ -70,7 +70,8 @@ export interface RemoteTrack extends Track {
   remote: RemoteMeta;
 }
 
-export function isRemoteTrack(track: Track): track is RemoteTrack {
+export function isRemoteTrack(track: Track | null | undefined): track is RemoteTrack {
+  if (!track || typeof track !== 'object') return false;
   const meta = (track as Partial<RemoteTrack>).remote;
   if (!meta || typeof meta !== 'object') return false;
   /* 认 key/stream 而不是 api.id：脏响应可能没有 id，但桥接层产出的对象一定带这两个字符串 */
@@ -78,7 +79,7 @@ export function isRemoteTrack(track: Track): track is RemoteTrack {
 }
 
 /** 取远端元数据；本地曲目（或上层自己造的 Track）返回 undefined */
-export function remoteOf(track: Track): RemoteMeta | undefined {
+export function remoteOf(track: Track | null | undefined): RemoteMeta | undefined {
   return isRemoteTrack(track) ? track.remote : undefined;
 }
 
@@ -138,8 +139,7 @@ export function toLocalTrack(api: ApiTrack, opts: BridgeOptions = {}): Track {
     spec: specOf(safe, opts),
     plays: clean(opts.plays) || PLAYS_PLACEHOLDER,
     lyrics,
-    /* 与 data/music.ts 的 TRACKS 同款写法（getter + 记忆化）：没渲染到波形时
-       不必为 24 条曲目各生成上千个点。 */
+    /* getter + 记忆化：没渲染到波形时不必为每条曲目生成上千个点。 */
     get wave(): number[] {
       return waveOnce();
     },
@@ -411,13 +411,13 @@ export { lyricsUrl } from './api';
    4. 波形回落（占位可视化，不是真实频谱）
    ========================================================================== */
 
-/** 与构建期包络契约同一个采样密度（envelopes/types.ts 的 fps=4），保证竖条数量级与本地曲目一致 */
+/** 波形占位采样密度（4Hz，同历史包络契约口径） */
 export const WAVE_SAMPLE_HZ = 4;
 export const WAVE_POINTS_MIN = 64;
 export const WAVE_POINTS_MAX = 1024;
-/** 时长未知时对齐 `data/music.ts` 里 `makeWave(seed, 128)` 的回落长度 */
+/** 时长未知时的默认点数 */
 export const WAVE_POINTS_DEFAULT = 128;
-/** 下限与 makeWave 的 0.12 同量级，上限 1 与 envelope.peaks 的「整曲归一化到 max===1」一致 */
+/** 下限与历史上合成波形的 0.12 同量级，上限 1 表示整曲归一化到最大值 */
 export const WAVE_FLOOR = 0.06;
 
 export function wavePointsFor(dur: number, override?: number): number {
@@ -431,7 +431,7 @@ export function wavePointsFor(dur: number, override?: number): number {
 /**
  * 远端曲目的**占位波形**：值域 [WAVE_FLOOR, 1]、峰值归一到 1、长度对齐本地包络量级。
  *
- * 这不是频谱！后端没有振幅包络字段，构建期 `gen-audio.mjs` 也只覆盖本地 8 首，
+ * 这不是频谱！后端没有振幅包络字段，
  * 这里画的只是「与 id 绑定的形状」，用来让 WaveProgress 不至于空着。
  * 同一 id 任何时候结果逐点相同（没有 Math.random，不会有每帧变一次的抖动），不同 id 明显不同形。
  * **接缝**：拿到真实采样后用 `toLocalTrack(api, { wave })` 注入，`remote.waveSource`
@@ -490,34 +490,48 @@ function seedOf(id: string): number {
    ========================================================================== */
 
 export interface AlbumFace {
-  /** 本地是 ALBUMS 的键，远端是 `source:id` */
+  /** 非远端为 `local:专辑名\0歌手`，远端是 `source:id` */
   id: string;
   name: string;
-  /** 本地为打包资源；远端为 artwork URL，可能没有 ⇒ 上层画黑胶占位 */
+  /** 非远端与缺席 artwork 的远端都为 undefined ⇒ 上层走 Cover 染色占位 */
   art: string | undefined;
-  /** 氛围色相：本地用表里的 hue，远端由 id 确定性派生（0..359） */
+  /** 氛围色相：由专辑/曲目身份确定性派生（0..359） */
   hue: number;
   /** 后端没有年份字段 ⇒ null，接线处要能吞掉 null 别渲染出 'null' */
   year: number | null;
 }
 
 /**
- * `albumOf(track)` 的替代查询口：本地曲目行为完全一致，远端曲目不再被
- * `ALBUMS[track.album] ?? ALBUMS.wan` 悄悄折算成《万妖图录》。
+ * 专辑面孔唯一查询口：
+ * - 远端曲目：专辑名取 track.album，封面取 artwork，id 用远端曲目身份（source:id）；
+ * - 非远端曲目（测试夹具等）：不查任何本地专辑表，按专辑名 + 歌手生成稳定的中性面孔
+ *   （art undefined、year null、hue 确定性派生）。
  */
 export function albumFaceOf(track: Track): AlbumFace {
   const meta = remoteOf(track);
   if (!meta) {
-    const album: Album = albumOf(track);
-    return { id: album.id, name: album.name, art: album.art, hue: album.hue, year: album.year };
+    const name = clean(track.album) || UNKNOWN_ALBUM;
+    const id = `local:${name}\u0000${clean(track.artist)}`;
+    return { id, name, art: undefined, hue: hueOf(id), year: null };
   }
   return {
     id: meta.key,
-    name: track.album,
+    name: clean(track.album) || UNKNOWN_ALBUM,
     art: clean(meta.api.artwork) || undefined,
     hue: hueOf(meta.key),
     year: null,
   };
+}
+
+/**
+ * 曲目身上有没有「真」专辑名：桥接层给缺席值兜的 `UNKNOWN_ALBUM` 只用于单曲展示，
+ * 不能进专辑聚合——把一堆无关曲目绑成一张「未知专辑」假卡，正是后端
+ * `internal/store/library.go` 在 `ListCatalogAlbums` 里用 `album <> ''` 明确排除掉的形态。
+ * 返回空串表示这首没有可用的专辑身份。
+ */
+export function realAlbumOf(track: Track | undefined | null): string {
+  const name = clean(track?.album);
+  return name && name !== UNKNOWN_ALBUM ? name : '';
 }
 
 /** 与波形同源的决定性：同一曲目刷新前后氛围色不变 */

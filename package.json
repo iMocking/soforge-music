@@ -28,7 +28,6 @@
     "preview:web": "npm run preview -w @soforge/web",
     "lint:web": "npm run lint -w @soforge/web",
     "typecheck:web": "npm run typecheck -w @soforge/web",
-    "test:web": "npm run test -w @soforge/web",
-    "gen:audio": "npm run gen:audio -w @soforge/web"
+    "test:web": "npm run test -w @soforge/web"
   }
 }

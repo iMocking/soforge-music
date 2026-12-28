@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { TRACKS, albumOf } from '../data/music';
-import { ENVELOPES } from '../data/envelopes';
+import { TRACKS } from '../test/fixtures';
 import { API_BASE, ApiError, streamUrl, type ApiTrack } from './api';
 import { barCountForWidth, buildBars, buildWaveLinePath, waveSeed } from './wave';
 import {
@@ -144,7 +143,7 @@ describe('toLocalTrack 字段映射', () => {
     /* 既有类型一字未动：本地曲目不是 RemoteTrack，远端曲目能当 Track 用 */
     expect(isRemoteTrack(TRACKS[0])).toBe(false);
     expect(remoteOf(TRACKS[0])).toBeUndefined();
-    expect(albumOf(toLocalTrack(AUDIUS)).id).toBe('wan'); /* 这正是接线时要换成 albumFaceOf 的坑 */
+    expect(albumFaceOf(toLocalTrack(AUDIUS)).id).toBe('audius:9OrQaKk');
   });
 
   it('只读入参，不写 api 对象', () => {
@@ -408,10 +407,9 @@ describe('占位波形（确定性、值域与量级）', () => {
     expect(wavePointsFor(0)).toBe(WAVE_POINTS_DEFAULT); /* 时长未知对齐 makeWave 的 128 */
     expect(wavePointsFor(182, 8)).toBe(8);
 
-    /* 与 gen-audio.mjs 生成的包络严格同密度，远端与本地在 WaveProgress 上观感一致 */
-    const env = ENVELOPES.t1;
-    expect(wavePointsFor(env.dur)).toBe(env.peaks.length);
-    expect(fallbackWave('audius:9OrQaKk', env.dur)).toHaveLength(env.peaks.length);
+    /* 与 dur×4Hz 同密度（与 WaveProgress 采样口径一致） */
+    expect(wavePointsFor(252)).toBe(1008);
+    expect(fallbackWave('audius:9OrQaKk', 252)).toHaveLength(1008);
   });
 
   it('值域落在既有 wave 的范围内，峰值归一到 1', () => {
@@ -447,14 +445,16 @@ describe('占位波形（确定性、值域与量级）', () => {
 });
 
 describe('albumFaceOf / hueOf：封面与氛围色的落差出口', () => {
-  it('本地曲目与 albumOf 完全一致', () => {
-    const face = albumFaceOf(TRACKS[0]);
+  it('非远端曲目生成中性专辑面孔：专辑名+歌手，不回落固定封面/年份', () => {
+    const track = TRACKS[0];
+    const id = `local:${track.album}\u0000${track.artist}`;
+    const face = albumFaceOf(track);
     expect(face).toEqual({
-      id: 'wan',
-      name: albumOf(TRACKS[0]).name,
-      art: albumOf(TRACKS[0]).art,
-      hue: albumOf(TRACKS[0]).hue,
-      year: albumOf(TRACKS[0]).year,
+      id,
+      name: track.album,
+      art: undefined,
+      hue: hueOf(id),
+      year: null,
     });
   });
 

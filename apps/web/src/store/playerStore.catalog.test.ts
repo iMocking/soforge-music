@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { TRACKS } from '../data/music';
+import { TRACKS, seededPlayerState } from '../test/fixtures';
 import { API_BASE, clearToken, setToken, type ApiTrack } from '../lib/api';
 import { remoteOf, toLocalTrack, type RemoteTrack } from '../lib/trackBridge';
 import {
@@ -24,14 +24,12 @@ import {
 } from './playerStore';
 
 /* ==========================================================================
-   曲库真源的一等公民化：本地演示集 ↔ 后端列表
+   曲库真源的一等公民化：空曲库 ↔ 后端列表
    --------------------------------------------------------------------------
    断言的是「数据层」而不是界面：真源在 state 里（`tracks`）、装载有门控（在飞去重 /
    已成功不重拉 / 限流退避）、失败绝不清空、位置按身份恢复、收藏对游客诚实。
-   后端此刻是停的，所以全部走 mock `fetch`；需要真机才能下的结论见交付报告。
+   生产初始曲库为空，不回落任何本地 mock 曲目；后端此刻是停的，所以全部走 mock `fetch`。
    ========================================================================== */
-
-const LOCAL_IDS = TRACKS.map((t) => t.id);
 
 function apiTrack(i: number, over: Partial<ApiTrack> = {}): ApiTrack {
   return {
@@ -97,35 +95,40 @@ afterEach(() => {
 });
 
 /* ==========================================================================
-   1. 后端缺席 → 仍是本地 8 首且可播
+   1. 后端缺席 → 空曲库，不回落任何本地 mock 曲目
    ========================================================================== */
 
-describe('后端缺席时的降级态', () => {
-  it('连不上（fetch 抛错）：真源保持本地 8 首，队列照旧能走', async () => {
+describe('后端缺席时的空曲库态', () => {
+  it('连不上（fetch 抛错）：曲库保持为空，失败状态可区分且不伪造可播内容', async () => {
     stubFetch(() => Promise.reject(new TypeError('Failed to fetch')));
 
     const res = await store().loadCatalog();
     expect(res.ok).toBe(false);
-    expect(res.tracks.map((t) => t.id)).toEqual(LOCAL_IDS);
+    expect(res.tracks).toEqual([]);
     expect(res.reused).toBe(false);
 
     const s = store();
-    expect(s.catalogKind).toBe('local');
+    expect(s.catalogKind).toBe('empty');
     expect(s.catalogStatus).toBe('error');
-    expect(s.tracks.map((t) => t.id)).toEqual(LOCAL_IDS);
-    expect(s.order).toHaveLength(8);
+    expect(s.tracks).toEqual([]);
+    expect(s.order).toEqual([]);
+    expect(currentTrackOf(s)).toBeNull();
     /* 失败形态要能区分「后端没起」和「没结果」，文案直接指向启动后端 */
     expect(res.failure?.kind).toBe('offline');
     expect(s.catalogError?.copy).toContain('后端已启动');
     /* 只有 429 才进闸门：「后端没起」不该被换算成「要等一分钟」（见 backoffMsOf） */
     expect(s.catalogRetryAt).toBeLessThanOrEqual(Date.now());
 
-    /* 降级态不是冻结态：选歌、下一首、时长都还成立 */
-    s.playTrackById('t3');
-    expect(currentTrackOf(store()).id).toBe('t3');
+    /* 空曲库下播放动作全部安全 no-op，不会出现「正在播放却没有曲目」 */
+    s.togglePlay();
+    expect(store().playing).toBe(false);
+    s.setPlaying(true);
+    expect(store().playing).toBe(false);
     store().next(false);
-    expect(currentTrackOf(store()).id).toBe('t4');
-    expect(currentTrackOf(store()).dur).toBe(TRACKS[3].dur);
+    expect(store().idx).toBe(0);
+    store().prev();
+    store().seek(30);
+    expect(store().time).toBe(0);
 
     /* 后端起来之后，同一个入口下一次调用就能接上，不必手动清状态 */
     stubFetch(async () => response(200, { data: { tracks: many(2) } }));
@@ -133,27 +136,71 @@ describe('后端缺席时的降级态', () => {
     expect(retry.ok).toBe(true);
     expect(retry.tracks).toHaveLength(2);
     expect(store().catalogStatus).toBe('ready');
+    expect(store().playing).toBe(true);
+    expect(currentTrackOf(store())?.id).toBe('audius:a1');
   });
 
-  it('同源代理回空 body 500：同一条「后端没起」的结论，不是「曲库空了」', async () => {
+  it('装载失败不清空已经落地的远端曲目', async () => {
+    stubFetch(async () => response(200, { data: { tracks: many(3) } }));
+    await store().loadCatalog();
+    const before = store();
+    expect(before.tracks.map((t) => t.id)).toEqual(['audius:a1', 'audius:a2', 'audius:a3']);
+    expect(currentTrackOf(before)?.id).toBe('audius:a1');
+
+    stubFetch(() => Promise.reject(new TypeError('Failed to fetch')));
+    const res = await store().reloadCatalog();
+    expect(res.ok).toBe(false);
+    expect(res.failure?.kind).toBe('offline');
+    const s = store();
+    expect(s.tracks.map((t) => t.id)).toEqual(['audius:a1', 'audius:a2', 'audius:a3']);
+    expect(s.catalogStatus).toBe('error');
+    expect(currentTrackOf(s)?.id).toBe('audius:a1');
+    store().next(false);
+    expect(currentTrackOf(store())?.id).toBe('audius:a3');
+  });
+
+  it('同源代理回空 body 500：同一条「后端没起」的结论，空曲库不被填上假数据', async () => {
     stubFetch(async () => response(500, undefined));
     const res = await store().loadCatalog();
     expect(res.failure?.kind).toBe('offline');
     expect(res.failure?.code).toBe('proxy_unreachable');
-    expect(store().tracks).toHaveLength(8);
+    expect(store().tracks).toEqual([]);
+    expect(store().catalogKind).toBe('empty');
   });
 
-  it('后端活着但一条都没给：不清空真源，只记下「这次拿的是远端结果」', async () => {
+  it('后端活着但一条都没给：真源保持为空，记下「这次拿的是远端结果」', async () => {
     stubFetch(async () => response(200, { data: { tracks: [] } }));
     const res = await store().loadCatalog();
     expect(res.ok).toBe(true);
-    expect(res.tracks.map((t) => t.id)).toEqual(LOCAL_IDS);
+    expect(res.tracks).toEqual([]);
     const s = store();
-    expect(s.tracks).toHaveLength(8);
+    expect(s.tracks).toEqual([]);
+    expect(s.order).toEqual([]);
+    expect(s.catalogKind).toBe('remote');
     expect(s.catalogStatus).toBe('ready');
-    expect(currentTrackOf(s).id).toBe('t1');
-    /* 身份没变就不该抖 epoch，封面/波形/歌词不必白重建一轮 */
+    expect(currentTrackOf(s)).toBeNull();
+    expect(s.playing).toBe(false);
+    /* 初始就是空曲库，没有曲目身份变化可抖 */
     expect(s.trackEpoch).toBe(0);
+  });
+
+  it('resetCatalog 清空曲库并回到空态，不保留任何曲目或队列锁定', () => {
+    usePlayerStore.setState({ ...seededPlayerState(), queueLocked: true });
+    const beforeEpoch = store().trackEpoch;
+    store().resetCatalog();
+    const s = store();
+    expect(s.tracks).toEqual([]);
+    expect(s.catalogKind).toBe('empty');
+    expect(s.catalogStatus).toBe('idle');
+    expect(s.catalogError).toBeNull();
+    expect(s.order).toEqual([]);
+    expect(s.idx).toBe(0);
+    expect(s.time).toBe(0);
+    expect(s.playing).toBe(false);
+    expect(s.queueLocked).toBe(false);
+    expect(s.resumeId).toBe('');
+    expect(s.trackEpoch).toBe(beforeEpoch + 1);
+    expect(currentTrackOf(s)).toBeNull();
   });
 });
 
@@ -179,7 +226,7 @@ describe('trending 落地后的真源', () => {
     expect(s.tracks).toHaveLength(CATALOG_LIMIT_DEFAULT);
     expect(s.order).toEqual(Array.from({ length: CATALOG_LIMIT_DEFAULT }, (_, i) => i));
 
-    const cur = currentTrackOf(s);
+    const cur = currentTrackOf(s)!;
     expect(cur.id).toBe('audius:a1');
     const meta = remoteOf(cur);
     expect(meta?.key).toBe('audius:a1');
@@ -199,7 +246,7 @@ describe('trending 落地后的真源', () => {
     expect(store().tracks).toHaveLength(3);
 
     store().playTrackById('audius:a3');
-    expect(currentTrackOf(store()).id).toBe('audius:a3');
+    expect(currentTrackOf(store())?.id).toBe('audius:a3');
     expect(store().idx).toBe(2);
 
     /* 摘掉正在播的那首：位置退到新的队尾，不能指到不存在的下标 */
@@ -207,7 +254,7 @@ describe('trending 落地后的真源', () => {
     const s = store();
     expect(s.order.some((oi) => s.tracks[oi]?.id === 'audius:a3')).toBe(false);
     expect(s.idx).toBeLessThan(s.order.length);
-    expect(currentTrackOf(s).id).toBe('audius:a2');
+    expect(currentTrackOf(s)?.id).toBe('audius:a2');
   });
 
   it('limit / genre 决定签名：切页面不重拉，换参数才重拉，force 才无视门控', async () => {
@@ -304,8 +351,8 @@ describe('限流与退避闸门', () => {
     expect(s.catalogStatus).toBe('error');
     expect(s.catalogError?.copy).toContain('45 秒');
     expect(s.catalogRetryAt).toBeGreaterThan(Date.now());
-    /* 真源不被失败清掉 */
-    expect(s.tracks.map((t) => t.id)).toEqual(LOCAL_IDS);
+    /* 失败不清空真源：初始空曲库仍为空 */
+    expect(s.tracks).toEqual([]);
 
     const gated = await store().loadCatalog();
     expect(calls).toHaveLength(1);
@@ -407,7 +454,7 @@ describe('收藏链路（播放器退休 + gateway 出队）', () => {
     expect(usePlaylistStore.getState().favorites[key]).toBeUndefined();
   });
 
-  it('本地演示曲目（裸 key）：收藏记本机，永不出队', async () => {
+  it('非远端夹具曲目（裸 key）：收藏记本机，永不出队', async () => {
     setToken('listener-token');
     stubFetch(async () => response(200, { data: { tracks: [] } }));
     const res = toggleTrackFavorite(TRACKS[0]);
@@ -518,15 +565,22 @@ describe('收藏链路（播放器退休 + gateway 出队）', () => {
 
 describe('播放位置恢复', () => {
   it('recoverPosition 的三种情形：命中、没命中（留给下一次装载）、纯下标夹紧', () => {
-    const fallback = createInitialData();
-    expect(recoverPosition({ currentId: 't6', idx: 0 }, fallback)).toEqual({ idx: 5, resumeId: '' });
-    /* 远端键在本地表里必然找不到 ⇒ 诚实回零，但身份留着等列表落地 */
-    expect(recoverPosition({ currentId: 'audius:a3', idx: 3 }, fallback)).toEqual({ idx: 0, resumeId: 'audius:a3' });
-    expect(recoverPosition({ idx: 9999 }, fallback).idx).toBe(7);
-    expect(recoverPosition({ idx: -9 }, fallback).idx).toBe(0);
+    const empty = createInitialData();
+    expect(empty.tracks).toEqual([]);
+    /* 生产初始空曲库：所有身份都只能留在 resumeId，下标诚实回零 */
+    expect(recoverPosition({ currentId: 't6', idx: 0 }, empty)).toEqual({ idx: 0, resumeId: 't6' });
+    expect(recoverPosition({ currentId: 'audius:a3', idx: 3 }, empty)).toEqual({ idx: 0, resumeId: 'audius:a3' });
+    expect(recoverPosition({ idx: 9999 }, empty).idx).toBe(0);
+
+    /* 已有曲目表时：命中按身份定位，纯下标夹紧到末位 */
+    const seeded = seededPlayerState();
+    expect(recoverPosition({ currentId: 't6', idx: 0 }, seeded)).toEqual({ idx: 5, resumeId: '' });
+    expect(recoverPosition({ currentId: 'audius:a3', idx: 3 }, seeded)).toEqual({ idx: 0, resumeId: 'audius:a3' });
+    expect(recoverPosition({ idx: 9999 }, seeded).idx).toBe(7);
+    expect(recoverPosition({ idx: -9 }, seeded).idx).toBe(0);
     /* 坏 currentId 不该把位置搞成 NaN */
-    expect(recoverPosition({ currentId: 42, idx: 2 }, fallback)).toEqual({ idx: 2, resumeId: '' });
-    expect(recoverPosition({ currentId: '  ' }, fallback)).toEqual({ idx: 0, resumeId: '' });
+    expect(recoverPosition({ currentId: 42, idx: 2 }, seeded)).toEqual({ idx: 2, resumeId: '' });
+    expect(recoverPosition({ currentId: '  ' }, seeded)).toEqual({ idx: 0, resumeId: '' });
   });
 
   it('播种槽保留远端键，也保留本地演示键（收藏集不再区分来源）', () => {
@@ -549,20 +603,22 @@ describe('播放位置恢复', () => {
     expect(legacyLikedKeys(flooded)).toHaveLength(512);
   });
 
-  it('v2 老存档（只有 idx）迁移后仍指向同一首歌，并把信封升到 v3', async () => {
+  it('v2 老存档（只有 idx）不再映射到已删除的本地曲目表，空曲库下标回零并把信封升到 v3', async () => {
     vi.resetModules();
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ state: { idx: 3, theme: 'ember' }, version: 2 }));
     const mod = await import('./playerStore');
     const s = mod.usePlayerStore.getState();
-    expect(s.idx).toBe(3);
-    expect(mod.currentTrackOf(s).id).toBe('t4');
+    expect(s.idx).toBe(0);
+    expect(s.tracks).toEqual([]);
+    expect(s.catalogKind).toBe('empty');
+    expect(mod.currentTrackOf(s)).toBeNull();
     expect(s.resumeId).toBe('');
     const envelope = JSON.parse(localStorage.getItem(STORAGE_KEY) as string) as {
       version: number;
       state: { currentId: string; idx: number };
     };
     expect(envelope.version).toBe(PERSIST_VERSION);
-    expect(envelope.state.currentId).toBe('t4');
+    expect(envelope.state.currentId).toBe('');
   });
 
   it('存档里的远端键在重水合时诚实回零，等 trending 落地再续上同一首', async () => {
@@ -573,16 +629,17 @@ describe('播放位置恢复', () => {
     );
     const mod = await import('./playerStore');
     const hydrated = mod.usePlayerStore.getState();
-    /* 此刻真源还是本地 8 首：宁可回到 0，也不要「显示在播 A 其实播的是 B」 */
+    /* 此刻真源为空：没有当前曲目，身份留着等远端列表落地 */
     expect(hydrated.idx).toBe(0);
-    expect(hydrated.tracks.map((t) => t.id)).toEqual(LOCAL_IDS);
+    expect(hydrated.tracks).toEqual([]);
+    expect(mod.currentTrackOf(hydrated)).toBeNull();
     expect(hydrated.resumeId).toBe('audius:a3');
 
     stubFetch(async () => response(200, { data: { tracks: many(6) } }));
     await mod.usePlayerStore.getState().loadCatalog({ limit: 6 });
     const s = mod.usePlayerStore.getState();
     expect(s.idx).toBe(2);
-    expect(mod.currentTrackOf(s).id).toBe('audius:a3');
+    expect(mod.currentTrackOf(s)?.id).toBe('audius:a3');
     /* 兑现完就把键交还，之后的落盘反映真实在播的曲目 */
     expect(s.resumeId).toBe('');
     const envelope = JSON.parse(localStorage.getItem(STORAGE_KEY) as string) as {
@@ -595,13 +652,16 @@ describe('播放位置恢复', () => {
     expect('resumeId' in envelope.state).toBe(false);
   });
 
-  it('装载失败后再手动选一首远端列表里没有的键，不会留下越界位置', async () => {
+  it('装载失败后空曲库不会留下越界当前曲目；已有曲目表时坏 idx 兜回队首', async () => {
     stubFetch(async () => response(503, { error: '音源未启用', code: 'dependency_unavailable' }));
     await store().loadCatalog({ genre: 'ambient' });
     expect(store().catalogError?.kind).toBe('dependency');
     usePlayerStore.setState({ idx: 99 });
-    /* 读真源的统一口径要能把坏位置兜回来 */
-    expect(currentTrackOf(store()).id).toBe('t1');
-    expect(store().tracks.map((t) => t.id)).toEqual(LOCAL_IDS);
+    /* 空曲库没有可指向的曲目 */
+    expect(currentTrackOf(store())).toBeNull();
+    expect(store().tracks).toEqual([]);
+
+    usePlayerStore.setState({ ...seededPlayerState(), idx: 99 });
+    expect(currentTrackOf(store())?.id).toBe('t1');
   });
 });

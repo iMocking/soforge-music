@@ -206,9 +206,28 @@
 .ly-line .word { transition: color var(--d-base) linear; }
 .ly-line[data-state="active"] .word.is-spun { color: var(--accent-text); }
 
+/* ---------- 进度线（原来只是下面那一行的一条 border-top） ----------
+   音浪行不再兼做进度条之后，seek 落在歌词与底部那行之间这根线上。形制复用 base.css
+   的 .slider 基元（--p 驱动填充与滑块，见 components/SeekLine.tsx），只把轨道压成
+   一条 1px 发丝线：不悬停、不聚焦时它看起来还是那条分隔线，不新增「这里有个控件」的噪音。
+   命中区是这根线自己的 18px 盒高（base.css 的 .slider 是 22px，这里收一点，
+   免得右栏那点竖向空间被吃掉），比发丝线宽得多，够手指和笔尖点。 */
+.slider--seek {
+  flex: none; height: 18px;
+}
+/* 轨道 = 那条线：1px 就别做圆角（--r-full 在 1px 上只会把两端糊掉），
+   未播段用 --line 而不是 --surface-3，与它替换掉的那条 border-top 逐字同色 */
+.slider--seek .slider__rail { height: 1px; border-radius: 0; background: var(--line); }
+.slider--seek .slider__fill { border-radius: 0; }
+/* 滑块比音量那种小一号：这一行的视觉重量是一条线，不是一个滑杆 */
+.slider--seek .slider__knob { width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; }
+/* 悬停/聚焦时轨道加粗到 3px：给「这里能拖」一个不改变行高的提示（线居中生长，不推走上下内容） */
+.slider--seek:hover .slider__rail, .slider--seek:focus-visible .slider__rail { height: 3px; border-radius: var(--r-full); }
+
 .np__right-foot {
   display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4);
-  padding-top: var(--sp-4); border-top: 1px solid var(--line);
+  /* 分隔线与它下面那段留白都由上面那根进度线自己的盒高承担，这里不再补 border-top */
+  padding-top: 0;
 }
 .link-btn {
   display: inline-flex; align-items: center; gap: 6px;
@@ -218,10 +237,12 @@
 .link-btn:hover { color: var(--text); background: var(--surface-1); }
 .link-btn svg { width: 15px; height: 15px; }
 
-/* ---------- 波形进度条 ---------- */
+/* ---------- 音浪行（传输区常驻，只表达律动与已播底色） ----------
+   这一行不再是滑杆：seek 在右栏那根进度线上（.slider--seek / components/SeekLine.tsx），
+   所以 cursor / touch-action 都摘掉——设计稿那边手机端仍用整行拖动，那两个属性挂在
+   mobile.css 的 .mwave 上，本仓没有手机版，不必留一份无消费者的声明。 */
 .wave {
   position: relative; padding: var(--sp-3) clamp(20px, 4.5vw, 76px) var(--sp-2);
-  touch-action: none; cursor: pointer;
 }
 .wave__bars {
   display: flex; align-items: center; gap: 2px; height: var(--wave-h);
@@ -230,23 +251,31 @@
 .wave__bar {
   flex: 1 1 auto; min-width: 1px; border-radius: var(--r-full);
   background: var(--wave-idle);
-  /* 只过渡底色：transform 由每帧的 --lvl-rms 直接驱动，
+  /* 只过渡底色：transform 由每帧的 --lvl-* 直接驱动，
      给它 220ms 过渡会把脉冲低通滤平，看起来像没在跟音乐。 */
   transition: background var(--d-fast) linear;
   transform-origin: center;
-  /* 真实电平呼吸（替代与音频无关的 bar-live keyframes）：区间沿用旧 .82–1.1，
-     静音收到 .82、满电平 1.1，暂停时电平平滑衰减到 0 自然回到收拢态 */
-  transform: scaleY(calc(.82 + var(--lvl-rms) * .28));
+  /* 律动通道：WaveProgress 建条时按位置写 --lv: var(--lvl-bN)——12 档对数分带的实时频谱
+     （hooks/useAudioLevels 每帧写到 <html>），于是低鼓踩在左半排、镲片亮在右半排。
+     没有档位映射的 DOM（首帧之前）退回总电平 --lvl-rms。
+     --lv-amp 是每条自己的静态增益（0.55–1），取代旧的 nth-child 分档：
+     那两条规则只是把竖条分成几块各自齐动，分带 + 逐条增益才读得出「随节奏起伏」。
+     区间 .74–1.16：电平归零（暂停、无音频图）停在 .74，比设计稿 rest 的 .82 矮一档——
+     刻意让出这一截：播放常态读数 0.3–0.65，刻度再往上抬就吃掉十分之一的动态，
+     而「几乎不动」正是旧那版「单一 --lvl-rms × .82–1.1 窄区间」的结果。
+     --lv 打满（1）正好等于播放头圆点的 1.16，故整排高不过播放头。 */
+  --lv: var(--lvl-rms);
+  --lv-amp: 1;
+  transform: scaleY(calc(.74 + var(--lv) * (.1 + var(--lv-amp) * .32)));
 }
-/* 按位置给一点点增益差，避免整排竖条像被统一缩放；竖条本身的高度差来自真实 peaks */
-.wave__bar:nth-child(3n) { transform: scaleY(calc(.84 + var(--lvl-rms) * .34)); }
-.wave__bar:nth-child(4n+1) { transform: scaleY(calc(.8 + var(--lvl-rms) * .2)); }
 .wave__bar.is-played { background: var(--wave-play); }
 .wave__bar.is-head { background: var(--wave-head); box-shadow: var(--accent-glow); transform: scaleY(1.16); }
 .wave:hover .wave__bar { opacity: .95; }
 
 /* ---------- 音浪形态二：波浪线 ----------
-   单条线绕中轴上下摆动，与竖条共用同一条振幅包络；viewBox 1000×100 非等比铺满，
+   贴着基线（viewBox `y=92`）的**单侧脊线**：峰只向上，与竖条共用同一条振幅包络。
+   参考图实测底部波形带 648 个采样列里 387 列的描边下缘恒在同一条 y 上、69% 的列贴地 ≤1px，
+   其余是稀疏的圆头峰——不是绕中轴的对称锯齿。viewBox 1000×100 非等比铺满，
    描边用 non-scaling-stroke 才不会因横向拉伸变成粗细不一。 */
 .wave__line { display: none; width: 100%; height: var(--wave-h); overflow: visible; }
 html[data-wave="line"] .wave__line { display: block; }
@@ -259,16 +288,20 @@ html[data-wave="line"] .wave__bars { display: none; }
 .wave__path--play { stroke: var(--wave-play); stroke-width: 2.2; filter: var(--wave-glow); }
 .wave__headbar { stroke: var(--wave-head); stroke-width: 1.3; opacity: .5; vector-effect: non-scaling-stroke; }
 .wave__head { fill: var(--wave-head); }
-/* 包络本身是静态的（点 x 就对应一个时间点），所以动效只做整体呼吸，
-   不让曲线横向滚动——那会让「拖到哪儿就是哪儿」的语义失效。
-   呼吸幅度不再跑 2.4s 定循环，而是随 --lvl-rms 真实起伏（区间与旧 wave-breath 一致）。 */
-.wave__breath {
-  transform-box: fill-box; transform-origin: center;
-  transform: scaleY(calc(.86 + var(--lvl-rms) * .22));
-}
-/* 竖条的呼吸已并入上面 .wave__bar 的电平驱动，这里不再有 per-bar keyframes；
-   #waveHead 圆点不随电平缩放，播放头落点始终由 waveLineYAt 精确贴线。 */
-.wave__hover-tip {
+/* 律动住在 `d` 里，不住在 transform 里：`WaveProgress` 逐帧按 12 档实时电平重画已播层的采样点
+   （只改高度，横坐标仍等距 ⇒ x→时间 的 slider 语义不变）。这里不再挂整组 `scaleY`——
+   一是整组缩放与逐点律动叠加会把峰顶推出夹取值，二是 `#waveHead` 在本组之外，
+   整组缩放会让它离线（旧版正是如此，实测圆点离线 5–17 单位）。
+   保留这一层 `<g>` 只作结构与 `is-paused` 的挂载点；缩放原点贴在基线上，
+   万一将来要加整组动效，峰是从地板长出来的而不是从中轴鼓出来的。 */
+.wave__breath { transform-box: fill-box; transform-origin: 50% 100%; }
+/* 竖条的律动由 .wave__bar 的逐档电平负责，这里不再有 per-bar keyframes；
+   #waveHead 的 cy 与已播层同源（`waveLineYAtPoints` 沿同一条贝塞尔解出），故始终贴线。 */
+/* 时间气泡：悬停或拖动时说出「落到这里是几分几秒」。
+   外观照抄设计稿的 .wave__hover-tip（player.css 同名块），只是本仓没有手机版的
+   可拖音浪行，seek 只在进度线上，于是类名改挂到 .slider__tip——留一份
+   .wave__hover-tip 在本表里就是无人消费的死规则（偏离登记在根 README） */
+.slider--seek .slider__tip {
   position: absolute; top: -8px; transform: translate(-50%,-100%);
   padding: 4px 9px; border-radius: var(--r-xs);
   background: var(--glass-strong); border: 1px solid var(--line);
@@ -277,7 +310,7 @@ html[data-wave="line"] .wave__bars { display: none; }
   transition: opacity var(--d-fast) var(--ease-out);
   backdrop-filter: blur(12px);
 }
-.wave:hover .wave__hover-tip, .wave:focus-visible .wave__hover-tip { opacity: 1; }
+.slider--seek:hover .slider__tip, .slider--seek:focus-visible .slider__tip { opacity: 1; }
 .wave__times {
   display: flex; justify-content: space-between;
   font-family: var(--f-mono); font-size: var(--fs-12); color: var(--text-3);
@@ -388,8 +421,20 @@ html[data-wave="line"] .wave__bars { display: none; }
   padding: var(--sp-4) var(--sp-3) var(--sp-2);
 }
 .queue__row { cursor: pointer; }
-.queue__row .del { opacity: 0; }
-.queue__row:hover .del { opacity: 1; }
+.queue__row .del, .queue__row .row__grip { opacity: 0; }
+.queue__row:hover .del, .queue__row:hover .row__grip,
+.queue__row:focus-within .del, .queue__row:focus-within .row__grip { opacity: 1; }
+.queue__row .row__grip {
+  display: inline-flex; flex-direction: column; justify-content: center; gap: 3px;
+  width: 22px; height: 28px; padding: 0; border-radius: var(--r-full);
+  background: transparent; color: var(--text-3); cursor: grab;
+  transition: opacity var(--d-fast), color var(--d-fast), background var(--d-fast);
+}
+.queue__row .row__grip i { display: block; width: 14px; height: 2px; border-radius: 2px; background: currentColor; }
+.queue__row .row__grip:hover { color: var(--text); background: var(--surface-3); }
+.queue__row .row__grip:active { cursor: grabbing; }
+.queue__row.is-dragging { opacity: .5; background: var(--surface-2); }
+.queue__row.is-drop-target { box-shadow: inset 0 2px 0 var(--accent); }
 
 /* ---------- 音乐库视图 ---------- */
 .library { height: 100%; }
@@ -425,6 +470,22 @@ html[data-wave="line"] .wave__bars { display: none; }
 .card:hover .card__fab, .card:focus-within .card__fab { opacity: 1; transform: none; }
 .card__title { margin-top: var(--sp-3); font-size: var(--fs-14); font-weight: 620; }
 .card__sub { font-size: var(--fs-12); color: var(--text-3); margin-top: 2px; }
+
+/* 自建歌单卡片：卡面仍是 <button.card>，管理钮作为同级兄弟叠在封面右上角（不嵌套按钮） */
+.pl-card { position: relative; min-width: 0; }
+.pl-card > .card { display: block; width: 100%; height: 100%; }
+.card__manage {
+  position: absolute; top: calc(var(--sp-3) + 8px); right: calc(var(--sp-3) + 8px); z-index: 3;
+  width: 32px; height: 32px; border-radius: 50%;
+  display: grid; place-items: center;
+  background: var(--surface-2); backdrop-filter: blur(12px);
+  border: 1px solid var(--line-strong); color: var(--text-2);
+  transition: color var(--d-fast) var(--ease-out), border-color var(--d-fast) var(--ease-out),
+              background var(--d-fast) var(--ease-out), transform var(--d-base) var(--ease-out);
+}
+.card__manage:hover { color: var(--text); border-color: var(--accent-line); background: var(--surface-1); }
+.card__manage svg { width: 16px; height: 16px; }
+.pl-card:hover > .card__manage { transform: translateY(-4px); }
 
 .hero {
   position: relative; border-radius: var(--r-xl); overflow: hidden;

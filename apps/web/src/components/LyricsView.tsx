@@ -81,8 +81,8 @@ function LyricsState({
 
 export function LyricsView() {
   const track = usePlayerStore(selectCurrentTrack);
-  /* 真源口径：远端曲目不再被折算成本地《万妖图录》的封面与专辑名 */
-  const album = albumFaceOf(track);
+  /* 真源口径：专辑面孔走 albumFaceOf，无当前曲目时渲染空状态 */
+  const album = track ? albumFaceOf(track) : null;
   const remote = isRemoteTrack(track);
   const lymode = usePlayerStore((s) => s.lymode);
   const motion = usePlayerStore((s) => s.motion);
@@ -91,7 +91,7 @@ export function LyricsView() {
   const { status, lines, blocks, failure, retryAt, retry } = useLyrics(track);
   /* 当前行按**解析出来的**歌词判定：喂 track.lyrics 会让远端命中永远停在第 0 行 */
   const activeLine = usePlayerStore((s) => lyricIndexAt(lines, s.time));
-  const face = useMemo<Track>(() => ({ ...track, lyrics: lines }), [track, lines]);
+  const face = useMemo<Track | null>(() => (track ? { ...track, lyrics: lines } : null), [track, lines]);
 
   const scrollerRef = useRef<HTMLDivElement>(null);
 
@@ -109,7 +109,7 @@ export function LyricsView() {
     } catch {
       scroller.scrollTop = top;
     }
-  }, [view, activeLine, track.id, lymode, motion, seekNonce]);
+  }, [view, activeLine, track?.id, lymode, motion, seekNonce]);
 
   const hasLines = lines.length > 0;
   const staticOnly = !hasLines && blocks.length > 0;
@@ -137,6 +137,32 @@ export function LyricsView() {
     );
   } else if (status === 'idle') {
     stateNode = <LyricsState status="idle" copy="没有正在播放的曲目" retryable={false} onRetry={retry} />;
+  }
+
+  if (!track || !album || !face) {
+    return (
+      <div className="lyrics">
+        <div className="lyrics__head">
+          <div className="lyrics__title">
+            <div className="lyrics__cover">
+              <Cover id="lyArt" src={undefined} alt="" hue={undefined} seed="" />
+            </div>
+            <div className="lyrics__id">
+              <h3 id="lyTitle">没有正在播放的曲目</h3>
+              <p id="lyMeta">曲库加载后选择一首歌查看歌词</p>
+            </div>
+          </div>
+          <span className="chip lyrics__mode" id="lyTransLabel">
+            {LYRIC_MODE_LABEL[lymode]}
+          </span>
+        </div>
+        <div className="lyrics__scroller" id="lyScroll" ref={scrollerRef}>
+          {stateNode}
+          <div className="lyrics__inner" id="lyFull" data-empty="true" />
+        </div>
+        <p className="lyrics__credit">曲库加载后选择一首歌查看歌词</p>
+      </div>
+    );
   }
 
   return (
@@ -189,7 +215,7 @@ export function LyricsView() {
           ? staticOnly
             ? '歌词来自音源服务 · 该来源只有纯文本，无法逐行同步'
             : '歌词来自音源服务 · 滚动跟随播放进度'
-          : '歌词为设计稿演示用原创文本 · 滚动跟随播放进度'}
+          : '歌词来自当前曲目 · 滚动跟随播放进度'}
       </p>
     </div>
   );

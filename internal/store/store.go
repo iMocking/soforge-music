@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/soforge/soforge-music/internal/config"
@@ -42,7 +43,7 @@ func Open(ctx context.Context, cfg config.Database, level string) (*Store, error
 }
 
 func (s *Store) Migrate() error {
-	if err := s.DB.AutoMigrate(&User{}, &Track{}, &Favorite{}); err != nil {
+	if err := s.DB.AutoMigrate(&User{}, &Track{}, &Favorite{}, &Playlist{}, &PlaylistTrack{}, &Queue{}, &QueueItem{}); err != nil {
 		return fmt.Errorf("automigrate: %w", err)
 	}
 	return nil
@@ -113,10 +114,20 @@ func (s *Store) UpsertTrack(ctx context.Context, t *Track) (*Track, error) {
 	case err != nil:
 		return nil, err
 	}
-	cur.Title, cur.Artist, cur.Album = t.Title, t.Artist, t.Album
-	cur.DurationSec, cur.ArtworkURL = t.DurationSec, t.ArtworkURL
-	cur.License, cur.Attribution, cur.SourceURL = t.License, t.Attribution, t.SourceURL
-	cur.PreviewOnly, cur.BitrateKbps, cur.Lossless = t.PreviewOnly, t.BitrateKbps, t.Lossless
+	// 空值不覆盖已入库的元数据：多数音源只给部分字段（Audius 实测根本不给 album，
+	// lrclib 的 album 常为空串），拿这样的响应整行覆写会把之前入库的专辑名/封面抹掉，
+	// 于是 `/catalog/albums` 的 `album <> ''` 过滤把这些曲目全数丢掉。
+	// 布尔位反过来：preview_only / lossless 两侧都有意义，源的现值才是现值。
+	cur.Title = keepUnlessBlank(t.Title, cur.Title)
+	cur.Artist = keepUnlessBlank(t.Artist, cur.Artist)
+	cur.Album = keepUnlessBlank(t.Album, cur.Album)
+	cur.ArtworkURL = keepUnlessBlank(t.ArtworkURL, cur.ArtworkURL)
+	cur.License = keepUnlessBlank(t.License, cur.License)
+	cur.Attribution = keepUnlessBlank(t.Attribution, cur.Attribution)
+	cur.SourceURL = keepUnlessBlank(t.SourceURL, cur.SourceURL)
+	cur.DurationSec = keepUnlessZero(t.DurationSec, cur.DurationSec)
+	cur.BitrateKbps = keepUnlessZero(t.BitrateKbps, cur.BitrateKbps)
+	cur.PreviewOnly, cur.Lossless = t.PreviewOnly, t.Lossless
 	if t.ObjectKey != "" {
 		cur.ObjectKey, cur.IngestedAt = t.ObjectKey, t.IngestedAt
 	}
@@ -124,6 +135,23 @@ func (s *Store) UpsertTrack(ctx context.Context, t *Track) (*Track, error) {
 		return nil, err
 	}
 	return &cur, nil
+}
+
+// keepUnlessBlank 只在 incoming 有内容时采用它，空白一律保留已入库的 old。
+// 上游给的是「这一趟没查到」而不是「这个字段是空」，两者必须区分开。
+func keepUnlessBlank(incoming, old string) string {
+	if strings.TrimSpace(incoming) == "" {
+		return old
+	}
+	return incoming
+}
+
+// keepUnlessZero 是数值版的同一件事：0 在这些列里是「未测得」，不是有效值。
+func keepUnlessZero(incoming, old int) int {
+	if incoming == 0 {
+		return old
+	}
+	return incoming
 }
 
 func (s *Store) TrackByID(ctx context.Context, id uint64) (*Track, error) {

@@ -164,9 +164,28 @@
 .ly-line .word { transition: color var(--d-base) linear; }
 .ly-line[data-state="active"] .word.is-spun { color: var(--accent-text); }
 
+/* ---------- 进度线（原来只是下面那一行的一条 border-top） ----------
+   音浪行不再兼做进度条之后，seek 落在歌词与底部那行之间这根线上。形制复用 base.css
+   的 .slider 基元（--p 驱动填充与滑块），只把轨道压成一条 1px 发丝线：
+   不悬停、不聚焦时它看起来还是那条分隔线，不新增「这里有个控件」的视觉噪音。
+   命中区是这根线自己的 18px 盒高（base.css:197 的 .slider 是 22px，这里收一点，
+   免得右栏那点竖向空间被吃掉），比发丝线宽得多，够手指和笔尖点。 */
+.slider--seek {
+  flex: none; height: 18px;
+}
+/* 轨道 = 那条线：1px 就别做圆角（--r-full 在 1px 上只会把两端糊掉），未播段用 --line 而不是 --surface-3，
+   与它替换掉的那条 border-top 逐字同色 */
+.slider--seek .slider__rail { height: 1px; border-radius: 0; background: var(--line); }
+.slider--seek .slider__fill { border-radius: 0; }
+/* 滑块比音量那种小一号：这一行的视觉重量是一条线，不是一个滑杆 */
+.slider--seek .slider__knob { width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; }
+/* 悬停/聚焦时轨道加粗到 3px：给「这里能拖」一个不改变高度的提示（线居中生长，不会推走上下内容） */
+.slider--seek:hover .slider__rail, .slider--seek:focus-visible .slider__rail { height: 3px; border-radius: var(--r-full); }
+
 .np__right-foot {
   display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4);
-  padding-top: var(--sp-4); border-top: 1px solid var(--line);
+  /* 分隔线与它下面那段留白都由上面那根进度线自己的盒高承担，这里不再补 border-top */
+  padding-top: 0;
 }
 .link-btn {
   display: inline-flex; align-items: center; gap: 6px;
@@ -176,10 +195,11 @@
 .link-btn:hover { color: var(--text); background: var(--surface-1); }
 .link-btn svg { width: 15px; height: 15px; }
 
-/* ---------- 波形进度条 ---------- */
+/* ---------- 音浪行（传输区常驻，只表达律动与已播底色） ----------
+   这一行不再是滑杆：cursor / touch-action 因此摘掉，手机端仍用整行拖动，
+   那两个属性挂在 mobile.css:291 的 .mwave 上 */
 .wave {
   position: relative; padding: var(--sp-3) clamp(20px, 4.5vw, 76px) var(--sp-2);
-  touch-action: none; cursor: pointer;
 }
 .wave__bars {
   display: flex; align-items: center; gap: 2px; height: var(--wave-h);
@@ -196,8 +216,9 @@
 .wave:hover .wave__bar { opacity: .95; }
 
 /* ---------- 音浪形态二：波浪线 ----------
-   与竖条共用同一条振幅包络，viewBox 1000×100 非等比铺满，
-   描边用 non-scaling-stroke 才不会因横向拉伸变成粗细不一。 */
+   与竖条吃同一条振幅包络，但线形是**贴着基线的单侧脊线**（基线 y=92，峰只向上），
+   不是绕中轴的对称锯齿——参考图实测 69% 的采样列贴着地板，峰是稀疏的圆头钟形。
+   viewBox 1000×100 非等比铺满，描边用 non-scaling-stroke 才不会因横向拉伸变成粗细不一。 */
 .wave__line { display: none; width: 100%; height: var(--wave-h); overflow: visible; }
 html[data-wave="line"] .wave__line { display: block; }
 html[data-wave="line"] .wave__bars { display: none; }
@@ -209,23 +230,23 @@ html[data-wave="line"] .wave__bars { display: none; }
 .wave__path--play { stroke: var(--wave-play); stroke-width: 2.1; filter: var(--wave-glow); }
 .wave__headbar { stroke: var(--wave-head); stroke-width: 1.3; opacity: .5; vector-effect: non-scaling-stroke; }
 .wave__head { fill: var(--wave-head); }
-/* 包络本身是静态的（点 x 就对应一个时间点），所以动效只做整体呼吸，
-   不让曲线横向滚动——那会让「拖到哪儿就是哪儿」的语义失效。 */
-.wave__breath {
-  transform-box: fill-box; transform-origin: center;
-  animation: wave-breath 2.4s var(--ease-soft) infinite alternate;
-}
-@keyframes wave-breath { from { transform: scaleY(.86); } to { transform: scaleY(1.08); } }
+/* 律动逐点重画 `d`（见 scripts/app.js 的 `paintWaveRidge`）：第 i 点的高度乘上它所在位置
+   那一档实时电平，只改高度不改横坐标，所以线上任一点仍然对应一个确定的时间点——
+   已播层的裁剪边界与播放头才读得准（拖拽本身已不在这条线上，见 .slider--seek）。
+   这里不再挂整体 `scaleY` 呼吸——一是与逐点律动叠加会把峰顶推出夹取值，
+   二是圆点 `#waveHead` 在本组之外，整组缩放会让它离线（落码同理由 `waveLineYAt` 贴线）。
+   保留这一层 `<g>` 只作结构与 `is-paused` 的挂载点。 */
+.wave__breath { transform-box: fill-box; transform-origin: 50% 100%; }
 .is-paused .wave__breath { animation-play-state: paused; }
-/* 竖条：每条自己的周期与相位，整体看起来才像实时音浪而非统一缩放 */
-.wave__bar {
-  animation: bar-live var(--wd, 1600ms) var(--ease-soft) infinite alternate;
-  animation-delay: var(--wdl, 0ms);
-}
-@keyframes bar-live { from { transform: scaleY(.82); } to { transform: scaleY(1.1); } }
-.is-paused .wave__bar { animation-play-state: paused; }
-.wave__bar.is-head { animation: none; }
-.wave__hover-tip {
+/* 竖条形态已经交给 scripts/viz.js 的真读数（画布起来时上面那条规则让静态柱让位，
+   画布没起来时它们是**静止的振幅包络**——即需求里的「静态占位」）。
+   这里原来每条挂一个 `bar-live` 缩放循环（1050–2550ms 随机周期 + 负延迟错相），
+   那是与音频无关的假律动，和 canvas 那条真律动是两种语言，故整条删除；
+   `--wd` / `--wdl` 两个自定义属性随之无消费者。 */
+/* 时间气泡：拖动或悬停时说出「落到这里是几分几秒」。
+   桌面挂在进度线（.slider--seek）上，手机那版仍挂在音浪行（.mwave）上，两处共用这一套外观 */
+.wave__hover-tip,
+.slider--seek .slider__tip {
   position: absolute; top: -8px; transform: translate(-50%,-100%);
   padding: 4px 9px; border-radius: var(--r-xs);
   background: var(--glass-strong); border: 1px solid var(--line);
@@ -234,7 +255,8 @@ html[data-wave="line"] .wave__bars { display: none; }
   transition: opacity var(--d-fast) var(--ease-out);
   backdrop-filter: blur(12px);
 }
-.wave:hover .wave__hover-tip, .wave:focus-visible .wave__hover-tip { opacity: 1; }
+.wave:hover .wave__hover-tip, .wave:focus-visible .wave__hover-tip,
+.slider--seek:hover .slider__tip, .slider--seek:focus-visible .slider__tip { opacity: 1; }
 .wave__times {
   display: flex; justify-content: space-between;
   font-family: var(--f-mono); font-size: var(--fs-12); color: var(--text-3);

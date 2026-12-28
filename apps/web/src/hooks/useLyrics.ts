@@ -1,7 +1,7 @@
 /**
  * 歌词取数（真源侧唯一入口）。
  *
- * 为什么单独一个 hook：`LyricsView` 过去只读 `track.lyrics`（本地演示字段），远端曲目那条数组
+ * 为什么单独一个 hook：`LyricsView` 过去只读 `track.lyrics`（非远端曲目自带字段），远端曲目那条数组
  * 恒为空 ⇒ 切到真实曲库后歌词页永远显示「暂无歌词」。取数、去重、退避、中断都塞进组件里，
  * 切歌时会漏 abort、失败会被说成「没歌词」，所以在这里一次做对，组件只负责把三态说出来。
  *
@@ -11,7 +11,7 @@
  * - `'error'`   —— 请求本身失败（离线 / 429 限流 / 5xx / 缺 title）。**绝不**能显示成「没歌词」，
  *                  否则后端没起的时候满屏都是「这首歌没有歌词」。
  * - `'loading'` —— 在飞。
- * 另有 `'local'`（本地演示曲目，直接吃 `track.lyrics`，**不发请求**）与 `'idle'`（没有曲目）。
+ * 另有 `'local'`（非远端曲目，直接吃 `track.lyrics`，**不发请求**）与 `'idle'`（没有曲目）。
  *
  * ## 取值与转换
  * 命中后把 `ApiLyrics` 交给 `trackBridge.lyricsOf()`：它只在文本真带 `[mm:ss]` 时出同步行，
@@ -31,7 +31,7 @@
  *
  * 取数 effect 的依赖是 **原始值指纹**（`lyricsSignatureOf`）而不是 `track` 的对象身份：
  * 上层现造 Track（`useLyrics(find(...))`、测试里每帧新建）时身份一直在变，按身份重跑会变成
- * 「发请求 → setState → 新对象 → 再发」的死循环。本地曲目更简单——它不进 effect，快照在渲染期
+ * 「发请求 → setState → 新对象 → 再发」的死循环。非远端曲目更简单——它不进 effect，快照在渲染期
  * 纯算出来，结构上就不可能循环。
  */
 
@@ -137,14 +137,14 @@ function writeCache(key: string, entry: CacheEntry): void {
 
 const REMOTE_KEY_SEP = ':';
 
-/** 远端身份：桥接层产出的 id 恒为 `source:id`；本地演示曲目是裸 `t1..t8` */
+/** 远端身份：桥接层产出的 id 恒为 `source:id`；非远端曲目是裸 id */
 export function isRemoteTrackKey(id: unknown): id is string {
   if (typeof id !== 'string') return false;
   const at = id.indexOf(REMOTE_KEY_SEP);
   return at > 0 && at < id.length - 1;
 }
 
-/** 这一首要不要走后端取词；本地演示曲目与形状不对的 id 一律回 null（不发必然 400 的请求） */
+/** 这一首要不要走后端取词；非远端曲目与形状不对的 id 一律回 null（不发必然 400 的请求） */
 export function lyricsRefOf(track: Track | null | undefined): LyricsRef | null {
   if (!track) return null;
   const meta = remoteOf(track);
@@ -241,7 +241,7 @@ const LOADING: LyricsSnapshot = {
   attempts: 0,
 };
 
-/** 本地演示曲目（或上层自造、没有远端身份的 Track）：不发请求，直接吃 `track.lyrics` */
+/** 非远端曲目（或上层自造、没有远端身份的 Track）：不发请求，直接吃 `track.lyrics` */
 function localSnapshotOf(track: Track | null | undefined): LyricsSnapshot {
   const lines = Array.isArray(track?.lyrics) ? (track as Track).lyrics : [];
   return {
@@ -310,7 +310,7 @@ export function useLyrics(track: Track | null | undefined): UseLyricsResult {
   useEffect(() => {
     const liveTrack = holder.current.track;
     const liveRef = holder.current.ref;
-    /* 本地演示曲目（或没有曲目）不走这里：一次请求都不该发，`fetchLyrics` 缺 source/id 会打回 400 */
+    /* 非远端曲目（或没有曲目）不走这里：一次请求都不该发，`fetchLyrics` 缺 source/id 会打回 400 */
     if (!liveTrack || !liveRef) return;
 
     const publish = (snap: LyricsSnapshot) => setFetched({ sig: signature, snap });
@@ -375,7 +375,7 @@ export function useLyrics(track: Track | null | undefined): UseLyricsResult {
     /* `round` 只是重试扳机：它变化时 key 一定还在，effect 重跑就是「同一首再来一轮」 */
   }, [key, signature, round]);
 
-  /* 三选一：没曲目 → idle；本地曲目 → 直接吃 track.lyrics（纯计算，不进 effect 也就不会循环）；
+  /* 三选一：没曲目 → idle；非远端曲目 → 直接吃 track.lyrics（纯计算，不进 effect 也就不会循环）；
      远端 → 本轮指纹的结果，还没有就是「在飞」 */
   const snap: LyricsSnapshot = !track
     ? IDLE

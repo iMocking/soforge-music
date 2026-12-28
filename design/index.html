@@ -12,6 +12,7 @@
 <link rel="stylesheet" href="styles/tokens.css">
 <link rel="stylesheet" href="styles/base.css">
 <link rel="stylesheet" href="styles/player.css">
+<link rel="stylesheet" href="styles/viz.css">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%230b0d12'/%3E%3Ccircle cx='16' cy='16' r='5' fill='%234fd1e0'/%3E%3C/svg%3E">
 </head>
 <body>
@@ -25,6 +26,8 @@
   <div class="stage__mesh"></div>
   <div class="stage__scrim"></div>
   <div class="stage__grain"></div>
+  <!-- 频谱挂载位之一：舞台层。canvas 内容由 scripts/viz.js 绘制，随 data-viz 出现 -->
+  <div class="viz viz--stage" aria-hidden="true"><canvas></canvas></div>
 </div>
 
 <!-- ===================== 应用 ===================== -->
@@ -172,6 +175,16 @@
           </div>
 
           <div class="lyric-preview__list" id="lyPreview" aria-label="歌词预览"></div>
+
+          <!-- 进度线：这一位原本只是 .np__right-foot 的一条 border-top 装饰线，不承担任何功能。
+               音浪行改做纯律动（只留已播/未播底色）之后，seek 的活计搬到这里：
+               复用 base.css 的 .slider 基元，轨道压成 1px 发丝线，不悬停时它读起来仍是那条分隔线 -->
+          <div class="slider slider--seek" id="seekLine" role="slider" tabindex="0"
+               aria-label="播放进度" aria-valuemin="0" aria-valuemax="252" aria-valuenow="0" aria-valuetext="0 分 00 秒">
+            <div class="slider__rail"><div class="slider__fill"></div></div>
+            <div class="slider__knob"></div>
+            <div class="slider__tip" id="seekTip">0:00</div>
+          </div>
 
           <div class="np__right-foot">
             <button class="link-btn" data-goto="lyrics">
@@ -350,8 +363,14 @@
 
   <!-- ============ 常驻传输区：波形 + 控制 ============ -->
   <footer class="dock" id="dock">
-    <div class="wave" id="wave" role="slider" tabindex="0"
-         aria-label="播放进度" aria-valuemin="0" aria-valuemax="252" aria-valuenow="0" aria-valuetext="0 分 00 秒">
+    <!-- 频谱挂载位之三：传输区上方一条窄频谱 -->
+    <div class="viz viz--dock" aria-hidden="true"><canvas></canvas></div>
+    <!-- 音浪行：只表达律动与已播底色，不再兼做进度条（seek 在右栏那根进度线上）。
+         手机端仍用整行拖动 seek：mobile.html 的 #mWave 保留 role="slider" -->
+    <div class="wave" id="wave">
+      <!-- 频谱挂载位之二：音浪行本身。画布起来时 .wave__bars 让位（viz.css），
+           画布没起来时静态包络柱回来，底色仍跟着播放头走 -->
+      <div class="viz viz--now" aria-hidden="true"><canvas></canvas></div>
       <div class="wave__bars" id="waveBars" aria-hidden="true"></div>
       <svg class="wave__line" id="waveLine" viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
         <defs>
@@ -364,9 +383,8 @@
           </g>
         </g>
         <line id="waveHeadBar" class="wave__headbar" x1="0" y1="8" x2="0" y2="92"/>
-        <circle id="waveHead" class="wave__head" cx="0" cy="50" r="3.6"/>
+        <circle id="waveHead" class="wave__head" cx="0" cy="92" r="3.6"/>
       </svg>
-      <div class="wave__hover-tip" id="waveTip">0:00</div>
       <div class="wave__times">
         <span class="cur" id="tCur">0:00</span>
         <span id="tRem">-4:12</span>
@@ -715,6 +733,7 @@
 
 <script src="scripts/data.js"></script>
 <script src="scripts/forms.js"></script>
+<script src="scripts/viz.js"></script>
 <script src="scripts/app.js"></script>
 </body>
 </html>

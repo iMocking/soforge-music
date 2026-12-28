@@ -61,6 +61,8 @@ export const RESERVED_PLAYLIST_IDS: readonly string[] = [SYSTEM_DEFAULT_ID, SYST
 
 export const MAX_PLAYLISTS = 200;
 export const MAX_KEYS_PER_PLAYLIST = 2000;
+/** 云端删除墓碑上限：超出时丢「最老」的，避免坏数据/长期离线让存档无限长 */
+export const MAX_PLAYLIST_TOMBSTONES = 200;
 export const MAX_FAVORITES = 1000;
 export const MAX_TRACKED_KEYS = 5000;
 export const MAX_PLAYLIST_NAME = 40;
@@ -100,6 +102,32 @@ export interface UserPlaylist {
   updatedAt: number;
   /** 封面由上层给（本层不 import 资源）；没有就用 id 现算占位 */
   art?: string;
+  /**
+   * 服务端身份与最近一次同步基线（仅同步层读写；本层不 import api/playerStore）。
+   * `remoteName` / `remoteKeysSig` 是「上次与服务端对齐时」的值，本地现值与基线不同 ⇒ 待推送。
+   */
+  remoteId?: number;
+  remoteOwnerId?: number;
+  remoteName?: string;
+  remoteKeysSig?: string;
+  remoteUpdatedAt?: string;
+}
+
+/** `setPlaylistRemote` 的远端元信息（除 remoteId 外都可缺省） */
+export interface PlaylistRemoteMeta {
+  remoteId: number;
+  remoteOwnerId?: number;
+  remoteName?: string;
+  remoteKeysSig?: string;
+  remoteUpdatedAt?: string;
+}
+
+/** 本地删掉的云歌单墓碑：等同步层向服务端发 DELETE，成功后移除 */
+export interface PlaylistTombstone {
+  remoteId: number;
+  deletedAt: number;
+  /** 该云歌单属于哪个账号；有值时只对同账号生效（账号隔离） */
+  ownerId?: number;
 }
 
 export interface FavoriteMark {
@@ -158,6 +186,8 @@ export interface RegisterPlayResult {
 
 export interface PlaylistDataState {
   playlists: UserPlaylist[];
+  /** 待向服务端兑现的云歌单删除 */
+  playlistTombstones: PlaylistTombstone[];
   favorites: Record<string, FavoriteMark>;
   playStats: Record<string, PlayStat>;
   /** 当前这一次收听会话——去重的判据（没有它，暂停恢复必然被算成第二次播放） */
@@ -205,7 +235,16 @@ export interface PlaylistActions {
 
   createPlaylist(name: string, opts?: { art?: string; keys?: string[]; now?: number }): string | null;
   renamePlaylist(id: string, name: string, opts?: { now?: number }): boolean;
-  deletePlaylist(id: string): boolean;
+  /** 删本地歌单；若带远端身份则同时登记墓碑，等同步层去服务端删除 */
+  deletePlaylist(id: string, opts?: { now?: number }): boolean;
+  /** 写/清远端绑定（`null` 清掉所有远端字段，保留本地内容待重建） */
+  setPlaylistRemote(id: string, remote: PlaylistRemoteMeta | null): boolean;
+  /** 更新「上次与服务端对齐」的基线（改名/整表替换成功后调用；只改给出的字段） */
+  markPlaylistSynced(id: string, baseline: { name?: string; keysSig?: string; updatedAt?: string }): boolean;
+  /** 同步控制器拉取合并后的唯一落点：整表写入唱单与墓碑（内部重新净化） */
+  applyPlaylistPull(playlists: readonly UserPlaylist[], tombstones: readonly PlaylistTombstone[]): void;
+  /** 墓碑兑现成功（或远端已不存在）后移除；`ownerId` 省略只匹配无 owner 的墓碑 */
+  removePlaylistTombstone(remoteId: number, ownerId?: number): boolean;
   addToPlaylist(id: string, key: string, opts?: { now?: number }): boolean;
   addManyToPlaylist(id: string, keys: readonly string[], opts?: { now?: number }): number;
   removeFromPlaylist(id: string, key: string, opts?: { now?: number }): boolean;
@@ -291,7 +330,9 @@ export function cleanPlaylistName(raw: unknown): string {
     out += code <= 0x1f || code === 0x7f ? ' ' : ch;
   }
   const collapsed = out.split(/\s+/).filter(Boolean).join(' ');
-  return collapsed.length > MAX_PLAYLIST_NAME ? collapsed.slice(0, MAX_PLAYLIST_NAME) : collapsed;
+  /* 按码点截断（与后端 rune 上限一致）：`.slice` 按 UTF-16 会把 emoji/增补平面字符劈成半个代理对 */
+  const chars = Array.from(collapsed);
+  return chars.length > MAX_PLAYLIST_NAME ? chars.slice(0, MAX_PLAYLIST_NAME).join('') : collapsed;
 }
 
 let seq = 0;
@@ -704,10 +745,37 @@ export function sanitizeFavorites(raw: unknown): Record<string, FavoriteMark> {
   return out;
 }
 
+function positiveInt(v: unknown): number | null {
+  if (typeof v !== 'number' || !Number.isInteger(v) || v <= 0 || v > Number.MAX_SAFE_INTEGER) return null;
+  return v;
+}
+
+/** 远端曲目签名形制：`长度.fnv36.djb36`（不超过 64 字符的 `[0-9a-z.]`） */
+const REMOTE_SIG_RE = /^[0-9a-z.]{1,64}$/;
+
+function cleanRemoteSig(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  const s = v.trim();
+  return REMOTE_SIG_RE.test(s) ? s : null;
+}
+
+function cleanRemoteTimestamp(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  const s = v.trim();
+  if (!s || s.length > 64) return null;
+  for (const ch of s) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (code <= 0x1f || code === 0x7f) return null;
+  }
+  return s;
+}
+
 export function sanitizePlaylists(raw: unknown): UserPlaylist[] {
   if (!Array.isArray(raw)) return [];
   const out: UserPlaylist[] = [];
   const ids = new Set<string>();
+  /* 同一远端歌单只能绑到一张本地单：坏存档里重复的 remoteId 只认第一张 */
+  const remoteIds = new Set<number>();
   for (const item of raw) {
     if (!isRecord(item)) continue;
     const id = typeof item.id === 'string' ? item.id.trim() : '';
@@ -723,9 +791,43 @@ export function sanitizePlaylists(raw: unknown): UserPlaylist[] {
       updatedAt: pickNumber(item.updatedAt, 0, Number.MAX_SAFE_INTEGER, 0),
     };
     if (typeof item.art === 'string' && item.art && item.art.length <= 512) pl.art = item.art;
+    const remoteId = positiveInt(item.remoteId);
+    if (remoteId !== null && !remoteIds.has(remoteId)) {
+      pl.remoteId = remoteId;
+      remoteIds.add(remoteId);
+      const ownerId = positiveInt(item.remoteOwnerId);
+      if (ownerId !== null) pl.remoteOwnerId = ownerId;
+      const remoteName = cleanPlaylistName(item.remoteName);
+      if (remoteName) pl.remoteName = remoteName;
+      const remoteSig = cleanRemoteSig(item.remoteKeysSig);
+      if (remoteSig !== null) pl.remoteKeysSig = remoteSig;
+      const remoteUpdatedAt = cleanRemoteTimestamp(item.remoteUpdatedAt);
+      if (remoteUpdatedAt !== null) pl.remoteUpdatedAt = remoteUpdatedAt;
+    }
     out.push(pl);
     ids.add(id);
     if (out.length >= MAX_PLAYLISTS) break;
+  }
+  return out;
+}
+
+export function sanitizePlaylistTombstones(raw: unknown): PlaylistTombstone[] {
+  if (!Array.isArray(raw)) return [];
+  const out: PlaylistTombstone[] = [];
+  const seen = new Set<number>();
+  const rows = raw
+    .filter(isRecord)
+    .map((item) => ({ item, deletedAt: pickNumber(item.deletedAt, 0, Number.MAX_SAFE_INTEGER, 0) }))
+    .sort((a, b) => b.deletedAt - a.deletedAt);
+  for (const { item, deletedAt } of rows) {
+    const remoteId = positiveInt(item.remoteId);
+    if (remoteId === null || seen.has(remoteId)) continue;
+    seen.add(remoteId);
+    const t: PlaylistTombstone = { remoteId, deletedAt };
+    const ownerId = positiveInt(item.ownerId);
+    if (ownerId !== null) t.ownerId = ownerId;
+    out.push(t);
+    if (out.length >= MAX_PLAYLIST_TOMBSTONES) break;
   }
   return out;
 }
@@ -748,6 +850,7 @@ export function sanitizePlaylistState(raw: unknown, fallback: PlaylistDataState 
   const auth = typeof raw.auth === 'string' && (AUTH_STATES as readonly string[]).includes(raw.auth) ? (raw.auth as AuthState) : null;
   return {
     playlists: sanitizePlaylists(raw.playlists),
+    playlistTombstones: sanitizePlaylistTombstones(raw.playlistTombstones),
     favorites: sanitizeFavorites(raw.favorites),
     playStats: sanitizePlayStats(raw.playStats),
     playSession: sanitizeSession(raw.playSession),
@@ -853,6 +956,7 @@ export function withSafeStorage(raw: StateStorage): StateStorage {
 export function createInitialPlaylistData(): PlaylistDataState {
   return {
     playlists: [],
+    playlistTombstones: [],
     favorites: {},
     playStats: {},
     playSession: null,
@@ -863,6 +967,7 @@ export function createInitialPlaylistData(): PlaylistDataState {
 
 interface PersistedShape {
   playlists: UserPlaylist[];
+  playlistTombstones: PlaylistTombstone[];
   favorites: Record<string, FavoriteMark>;
   playStats: Record<string, PlayStat>;
   playSession: PlaySession | null;
@@ -873,6 +978,19 @@ interface PersistedShape {
 function findPlaylist(list: UserPlaylist[], id: string): UserPlaylist | undefined {
   if (!isUserPlaylistId(id)) return undefined;
   return list.find((p) => p.id === id);
+}
+
+/** 去掉远端绑定，保留本地内容 */
+function stripRemote(pl: UserPlaylist): UserPlaylist {
+  const next: UserPlaylist = { id: pl.id, name: pl.name, keys: pl.keys, createdAt: pl.createdAt, updatedAt: pl.updatedAt };
+  if (pl.art !== undefined) next.art = pl.art;
+  return next;
+}
+
+/** 登记墓碑：同一 remoteId 覆盖旧墓碑，按删除时间倒序封顶 */
+function pushPlaylistTombstone(list: PlaylistTombstone[], entry: PlaylistTombstone): PlaylistTombstone[] {
+  const next = [entry, ...list.filter((t) => t.remoteId !== entry.remoteId)];
+  return next.slice(0, MAX_PLAYLIST_TOMBSTONES);
 }
 
 /* ==========================================================================
@@ -936,10 +1054,99 @@ export function createPlaylistStore(options: { storage?: StateStorage | null; no
         },
 
         /** 只删自建歌单。系统单（含收藏）一律 false——数据结构上收藏与歌单本就是两张表，删不到 */
-        deletePlaylist: (id) => {
+        deletePlaylist: (id, opts) => {
           const s = get();
-          if (!findPlaylist(s.playlists, id)) return false;
+          const pl = findPlaylist(s.playlists, id);
+          if (!pl) return false;
+          const remoteId = positiveInt(pl.remoteId);
+          if (remoteId !== null) {
+            const entry: PlaylistTombstone = { remoteId, deletedAt: nowMs(opts?.now) };
+            const ownerId = positiveInt(pl.remoteOwnerId);
+            if (ownerId !== null) entry.ownerId = ownerId;
+            set({
+              playlists: s.playlists.filter((p) => p.id !== id),
+              playlistTombstones: pushPlaylistTombstone(s.playlistTombstones, entry),
+            });
+            return true;
+          }
           set({ playlists: s.playlists.filter((p) => p.id !== id) });
+          return true;
+        },
+
+        setPlaylistRemote: (id, remote) => {
+          const s = get();
+          const pl = findPlaylist(s.playlists, id);
+          if (!pl) return false;
+          if (remote === null) {
+            if (pl.remoteId === undefined) return true;
+            set({ playlists: s.playlists.map((p) => (p.id === id ? stripRemote(p) : p)) });
+            return true;
+          }
+          const remoteId = positiveInt(remote.remoteId);
+          if (remoteId === null) return false;
+          const next: UserPlaylist = { ...stripRemote(pl), remoteId };
+          const ownerId = positiveInt(remote.remoteOwnerId);
+          if (ownerId !== null) next.remoteOwnerId = ownerId;
+          const remoteName = cleanPlaylistName(remote.remoteName);
+          if (remoteName) next.remoteName = remoteName;
+          const remoteSig = cleanRemoteSig(remote.remoteKeysSig);
+          if (remoteSig !== null) next.remoteKeysSig = remoteSig;
+          const remoteUpdatedAt = cleanRemoteTimestamp(remote.remoteUpdatedAt);
+          if (remoteUpdatedAt !== null) next.remoteUpdatedAt = remoteUpdatedAt;
+          set({
+            playlists: s.playlists.map((p) => {
+              if (p.id === id) return next;
+              /* 同一个远端 id 不能同时绑两张本地单：旧绑定的清掉 */
+              return p.remoteId === remoteId ? stripRemote(p) : p;
+            }),
+          });
+          return true;
+        },
+
+        markPlaylistSynced: (id, baseline) => {
+          const s = get();
+          const pl = findPlaylist(s.playlists, id);
+          if (!pl || positiveInt(pl.remoteId) === null) return false;
+          const next: UserPlaylist = { ...pl };
+          let changed = false;
+          if (baseline.name !== undefined) {
+            const name = cleanPlaylistName(baseline.name);
+            if (!name) return false;
+            next.remoteName = name;
+            changed = true;
+          }
+          if (baseline.keysSig !== undefined) {
+            const sig = cleanRemoteSig(baseline.keysSig);
+            if (sig === null) return false;
+            next.remoteKeysSig = sig;
+            changed = true;
+          }
+          if (baseline.updatedAt !== undefined) {
+            const updatedAt = cleanRemoteTimestamp(baseline.updatedAt);
+            if (updatedAt !== null) {
+              next.remoteUpdatedAt = updatedAt;
+              changed = true;
+            }
+          }
+          if (!changed) return false;
+          set({ playlists: s.playlists.map((p) => (p.id === id ? next : p)) });
+          return true;
+        },
+
+        applyPlaylistPull: (playlists, tombstones) => {
+          set({
+            playlists: sanitizePlaylists(playlists),
+            playlistTombstones: sanitizePlaylistTombstones(tombstones),
+          });
+        },
+
+        removePlaylistTombstone: (remoteId, ownerId) => {
+          const rid = positiveInt(remoteId);
+          if (rid === null) return false;
+          const s = get();
+          const next = s.playlistTombstones.filter((t) => !(t.remoteId === rid && (t.ownerId ?? 0) === (ownerId ?? 0)));
+          if (next.length === s.playlistTombstones.length) return false;
+          set({ playlistTombstones: next });
           return true;
         },
 
@@ -1189,6 +1396,7 @@ export function createPlaylistStore(options: { storage?: StateStorage | null; no
         /* 只落数据，不落函数 */
         partialize: (s): PersistedShape => ({
           playlists: s.playlists,
+          playlistTombstones: s.playlistTombstones,
           favorites: s.favorites,
           playStats: s.playStats,
           playSession: s.playSession,

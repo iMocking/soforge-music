@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -717,5 +718,70 @@ func TestAudiusTrendingHonoursLimit(t *testing.T) {
 				t.Errorf("返回 %d 条, 期望 %d", len(trs), tc.wantLength)
 			}
 		})
+	}
+}
+
+// 聚合搜索必须让每个启用的源都进得来：iTunes 是唯一带回专辑名的一档，旧实现拿
+// 「每源上限」当「合并后总上限」，排在 searchOrder 前面的 Audius 把名额吃满，
+// iTunes 整源被丢弃（表现是界面永远拿不到 album，专辑列表无从派生）。
+func TestSearchMergeRepresentsEveryProvider(t *testing.T) {
+	h := stub(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/tracks/search":
+			// Audius 实测不回 album 键，这里照形制给。
+			_, _ = w.Write([]byte(`{"data":[
+				{"id":"A1","title":"Track A1","duration":200,"user":{"name":"Artist One"}},
+				{"id":"A2","title":"Track A2","duration":210,"user":{"name":"Artist Two"}},
+				{"id":"A3","title":"Track A3","duration":220,"user":{"name":"Artist Three"}}]}`))
+		case "/search":
+			_, _ = w.Write([]byte(`{"resultCount":3,"results":[
+				{"trackId":101,"trackName":"Song B1","artistName":"Artist Four","collectionName":"Discovery","trackTimeMillis":320000,"previewUrl":"https://preview.test/101.m4a"},
+				{"trackId":102,"trackName":"Song B2","artistName":"Artist Five","collectionName":"Homework","trackTimeMillis":210000,"previewUrl":"https://preview.test/102.m4a"},
+				{"trackId":103,"trackName":"Song B3","artistName":"Artist Six","collectionName":"Random Access Memories","trackTimeMillis":369000,"previewUrl":"https://preview.test/103.m4a"}]}`))
+		default:
+			t.Errorf("意外的上游请求路径 %s", r.URL.Path)
+			_, _ = w.Write([]byte(`{}`))
+		}
+	})
+	cfg := &config.Config{Music: config.Music{
+		Egress: config.Egress{Mode: "direct"},
+		Search: config.Search{LimitPerSource: 3, PerProviderTimeoutSeconds: 5},
+		Providers: map[string]config.Provider{
+			"audius": {Enabled: bptr(true), BaseURL: h.base()},
+			"itunes": {Enabled: bptr(true), BaseURL: h.base()},
+		},
+	}}
+	svc, err := NewService(cfg, nil, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	res, err := svc.Search(context.Background(), "neon", 3)
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	per := map[string]int{}
+	withAlbum := 0
+	for _, tr := range res.Tracks {
+		per[tr.Source]++
+		if tr.Album != "" {
+			withAlbum++
+		}
+	}
+	// 每源 3 条、两源 ⇒ 合并后 6 条；旧实现在第 3 条就 break，itunes 一条都进不来。
+	if per["audius"] != 3 || per["itunes"] != 3 {
+		t.Errorf("合并结果按源分布 = %+v, 期望两源各 3 条", per)
+	}
+	if withAlbum != 3 {
+		t.Errorf("带专辑名的条目 = %d, 期望 3（iTunes 的 collectionName 必须下发）", withAlbum)
+	}
+	// 源序仍是去重裁决依据：audius 排在 itunes 前面。
+	if len(res.Tracks) == 0 || res.Tracks[0].Source != "audius" {
+		t.Errorf("合并序应按 searchOrder, got %+v", res.Tracks)
+	}
+	for _, st := range res.Status {
+		if !st.OK || st.Hits != 3 {
+			t.Errorf("源状态 = %+v, 期望 ok 且各 3 命中", st)
+		}
 	}
 }

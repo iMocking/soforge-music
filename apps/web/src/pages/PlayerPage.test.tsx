@@ -2,7 +2,7 @@ import { act, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetPlayerStore, renderApp } from '../test/utils';
-import { TRACKS } from '../data/music';
+import { TRACKS } from '../test/fixtures';
 import { DEFAULT_BLUR, STORAGE_KEY, usePlayerStore } from '../store/playerStore';
 import { AMBIENT_BLUR_PX, POSTER_BLUR_MAX_PX } from '../hooks/usePlayerTheme';
 import { favoritePhaseOf, usePlaylistStore } from '../store/playlistStore';
@@ -656,6 +656,58 @@ describe('PlayerPage', () => {
     expect(store.getState().order).toHaveLength(1);
   });
 
+  it('queue rows mark current playing, drag reorder and ArrowUp/Down keyboard reorder', async () => {
+    const user = userEvent.setup();
+    renderApp();
+    const store = usePlayerStore;
+
+    await user.click(screen.getByRole('tab', { name: '队列' }));
+    const orderIds = () => store.getState().order.map((i) => store.getState().tracks[i].id);
+    expect(orderIds().slice(0, 3)).toEqual(['t1', 't2', 't3']);
+
+    /* 当前播放标识：视觉态与 aria-current 同步落在当前行 */
+    const currentRow = document.querySelector('#queueList [data-track="t1"]') as HTMLElement;
+    expect(currentRow).toHaveClass('is-playing');
+    expect(currentRow).toHaveAttribute('aria-current', 'true');
+    expect(document.querySelector('#queueList [data-track="t2"]')).not.toHaveAttribute('aria-current');
+
+    /* 拖动第 1 行到第 3 行：order 重排，当前曲身份、进度与播放态不动 */
+    act(() => store.setState({ time: 17, playing: false }));
+    const first = document.querySelector('#queueList [data-track="t1"]') as HTMLElement;
+    const target = document.querySelector('#queueList [data-track="t3"]') as HTMLElement;
+    fireEvent.dragStart(first);
+    expect(first).toHaveClass('is-dragging');
+    fireEvent.dragOver(target);
+    expect(target).toHaveClass('is-drop-target');
+    fireEvent.drop(target);
+
+    expect(orderIds()).toEqual(['t2', 't3', 't1', 't4', 't5', 't6', 't7', 't8']);
+    expect(store.getState().idx).toBe(2);
+    expect(store.getState().time).toBe(17);
+    expect(store.getState().playing).toBe(false);
+    expect(store.getState().view).toBe('queue');
+    expect(screen.getByText('已调整播放顺序 · 第 3 位')).toBeInTheDocument();
+    const movedCurrent = document.querySelector('#queueList [data-track="t1"]') as HTMLElement;
+    expect(movedCurrent).toHaveClass('is-playing');
+    expect(movedCurrent).toHaveAttribute('aria-current', 'true');
+    expect(document.querySelector('#queueList [data-track="t3"]')).not.toHaveClass('is-drop-target');
+
+    /* 拖拽柄键盘兜底：↓ / ↑ 调位，不触发整行播放 */
+    const gripOf = (id: string) =>
+      document.querySelector(`#queueList [data-track="${id}"] .row__grip`) as HTMLElement;
+    gripOf('t2').focus();
+    await user.keyboard('{ArrowDown}');
+    expect(orderIds().slice(0, 3)).toEqual(['t3', 't2', 't1']);
+    expect(screen.getByText('已调整播放顺序 · 第 2 位')).toBeInTheDocument();
+    expect(store.getState().view).toBe('queue');
+
+    gripOf('t2').focus();
+    await user.keyboard('{ArrowUp}');
+    expect(orderIds().slice(0, 3)).toEqual(['t2', 't3', 't1']);
+    expect(screen.getByText('已调整播放顺序 · 第 1 位')).toBeInTheDocument();
+    expect(store.getState().view).toBe('queue');
+  });
+
   it('supports library cards, hero, playlists, favorites rows and placeholders', async () => {
     const user = userEvent.setup();
     renderApp();
@@ -721,9 +773,12 @@ describe('PlayerPage', () => {
     await user.click(screen.getByRole('button', { name: '收藏专辑' }));
     expect(screen.getByText('专辑收藏为设计稿占位内容')).toBeInTheDocument();
 
-    /* 占位链接不跳转并给 toast */
-    await user.click(screen.getByRole('link', { name: '全部 ›' }));
-    expect(screen.getByText('全部曲目页为设计稿占位内容')).toBeInTheDocument();
+    /* 「全部 ›」指向库内全部曲目区，不再只是占位 toast */
+    const allLink = screen.getByRole('link', { name: '全部 ›' });
+    expect(allLink).toHaveAttribute('href', '#sectCatalog');
+    await user.click(allLink);
+    expect(screen.queryByText('全部曲目页为设计稿占位内容')).toBeNull();
+    expect(document.querySelector('#sectCatalog')).not.toBeNull();
 
     /* 歌单卡来自 playlistStore：新建一张空单，点开它应该老实说「还没曲目」而不是播占位数据 */
     await user.click(screen.getByRole('tab', { name: '音乐库' }));
@@ -768,36 +823,114 @@ describe('PlayerPage', () => {
     expect(Object.keys(libSaved.state.favorites)).toEqual(['t3', 't6']);
   });
 
-  it('seeks correctly in both bar and wave-line modes with tooltip and aria updates', () => {
+  it('plays a whole album into the queue and supports catalog row play, like and queue actions', async () => {
+    const user = userEvent.setup();
+    renderApp();
+    const store = usePlayerStore;
+
+    await user.click(screen.getByRole('tab', { name: '音乐库' }));
+    const catalogSection = document.querySelector('#sectCatalog') as HTMLElement;
+    expect(catalogSection).not.toBeNull();
+    expect(document.querySelector('#catalogCount')?.textContent).toBe('8 首');
+    const catalogList = document.querySelector('#catalogList') as HTMLElement;
+    expect(within(catalogList).getAllByRole('button', { name: /^播放 / })).toHaveLength(8);
+
+    /* 专辑卡：整张专辑所有曲目进入队列（不是只播单曲） */
+    const recentCards = document.querySelector('#recentCards') as HTMLElement;
+    expect(recentCards.querySelectorAll('[data-album]')).toHaveLength(4);
+    await user.click(within(recentCards).getByRole('button', { name: /旷野信笺/ }));
+    const orderIds = () => store.getState().order.map((oi) => store.getState().tracks[oi]?.id);
+    expect(orderIds()).toEqual(['t5', 't6']);
+    expect(store.getState().idx).toBe(0);
+    expect(document.querySelector('#npTitle')?.textContent).toBe('风吹过的镇');
+    expect(store.getState().view).toBe('now');
+    expect(screen.getByText('播放全部 · 旷野信笺（2 首）')).toBeInTheDocument();
+
+    /* hero 主推整张《万妖图录》 */
+    await user.click(screen.getByRole('tab', { name: '音乐库' }));
+    await user.click(screen.getByRole('button', { name: '播放专辑' }));
+    expect(orderIds()).toEqual(['t1', 't2']);
+    expect(store.getState().idx).toBe(0);
+    expect(document.querySelector('#npTitle')?.textContent).toBe('云海尽处');
+    expect(screen.getByText('播放全部 · 万妖图录（2 首）')).toBeInTheDocument();
+
+    /* 单曲：不在当前队列里的歌从目录点播会追加进队列并切过去 */
+    await user.click(screen.getByRole('tab', { name: '音乐库' }));
+    await user.click(within(document.querySelector('#catalogList') as HTMLElement).getByRole('button', { name: '播放 夜行高速' }));
+    expect(document.querySelector('#npTitle')?.textContent).toBe('夜行高速');
+    expect(orderIds()).toEqual(['t1', 't2', 't3']);
+    expect(store.getState().idx).toBe(2);
+    expect(store.getState().view).toBe('now');
+
+    /* 单曲加入队列：首次追加到末尾，重复点击只报位置不重复入队 */
+    await user.click(screen.getByRole('tab', { name: '音乐库' }));
+    const queueFromCatalog = () =>
+      within(document.querySelector('#catalogList') as HTMLElement).getByRole('button', { name: '加入队列 归途' });
+    await user.click(queueFromCatalog());
+    expect(orderIds()).toEqual(['t1', 't2', 't3', 't6']);
+    expect(screen.getByText('已加入队列末尾 · 归途')).toBeInTheDocument();
+    await user.click(queueFromCatalog());
+    expect(orderIds()).toEqual(['t1', 't2', 't3', 't6']);
+    expect(screen.getByText('已在队列第 4 位')).toBeInTheDocument();
+
+    /* 单曲喜欢：目录行心形切换收藏真源、提示文案、收藏区同步，再点取消 */
+    await user.click(screen.getByRole('tab', { name: '音乐库' }));
+    const catalogNow = () => document.querySelector('#catalogList') as HTMLElement;
+    await user.click(within(catalogNow()).getByRole('button', { name: '收藏 归途' }));
+    expect(usePlaylistStore.getState().favorites.t6).toBeTruthy();
+    expect(screen.getByText('已收藏 归途')).toBeInTheDocument();
+    expect(document.querySelector('#favCount')?.textContent).toBe('1');
+    expect(within(document.querySelector('#favList') as HTMLElement).getByRole('button', { name: '播放 归途' })).toBeInTheDocument();
+    const unlikeBtn = within(catalogNow()).getByRole('button', { name: '取消收藏 归途' });
+    expect(unlikeBtn).toHaveAttribute('aria-pressed', 'true');
+    await user.click(unlikeBtn);
+    expect(usePlaylistStore.getState().favorites.t6).toBeUndefined();
+    expect(screen.getByText('已取消收藏')).toBeInTheDocument();
+    expect(document.querySelector('#favCount')?.textContent).toBe('0');
+  });
+
+  it('seeks from the progress line while the wave row keeps only its played tint', () => {
     const store = usePlayerStore;
     renderApp();
-    const wave = screen.getByRole('slider', { name: '播放进度' });
-    expect(wave).toHaveAttribute('aria-valuemin', '0');
-    expect(wave).toHaveAttribute('aria-valuemax', '252');
-    expect(wave).toHaveAttribute('aria-valuenow', '0');
-    expect(wave).toHaveAttribute('aria-valuetext', '0:00 / 4:12');
+    /* 进度线（歌词下方那根发丝线）是唯一的 seek 命中区 */
+    const line = screen.getByRole('slider', { name: '播放进度' });
+    expect(line).toHaveAttribute('id', 'seekLine');
+    expect(line).toHaveAttribute('aria-valuemin', '0');
+    expect(line).toHaveAttribute('aria-valuemax', '252');
+    expect(line).toHaveAttribute('aria-valuenow', '0');
+    expect(line).toHaveAttribute('aria-valuetext', '0:00 / 4:12');
+    /* 音浪行不再兼做进度条：既不在可访问性树里，也不接指针 */
+    const wave = document.querySelector('#wave') as HTMLElement;
+    expect(wave.hasAttribute('role')).toBe(false);
+    expect(wave.hasAttribute('tabindex')).toBe(false);
+    expect(document.querySelector('#waveTip')).toBeNull();
 
-    const bars = document.querySelector('#waveBars') as HTMLElement;
-    const line = document.querySelector('#waveLine') as unknown as Element;
-    vi.spyOn(bars, 'getBoundingClientRect').mockReturnValue(rect(100, 200, 400, 40));
-    vi.spyOn(line, 'getBoundingClientRect').mockReturnValue(rect(100, 200, 400, 40));
+    const rail = document.querySelector('.slider--seek .slider__rail') as HTMLElement;
+    vi.spyOn(rail, 'getBoundingClientRect').mockReturnValue(rect(200, 120, 400, 1));
 
-    /* 竖条模式：点击 25% */
-    fireEvent.pointerDown(wave, { clientX: 200, pointerId: 1 });
+    /* 点轨道 25% 处 */
+    fireEvent.pointerDown(line, { clientX: 300, pointerId: 1 });
     expect(store.getState().time).toBeCloseTo(63, 5);
-    expect(wave).toHaveAttribute('aria-valuenow', '63');
-    expect(wave).toHaveAttribute('aria-valuetext', '1:03 / 4:12');
-    expect(document.querySelector('#waveTip')?.textContent).toBe('1:03');
+    expect(line).toHaveAttribute('aria-valuenow', '63');
+    expect(line).toHaveAttribute('aria-valuetext', '1:03 / 4:12');
+    expect(document.querySelector('#seekTip')?.textContent).toBe('1:03');
+    /* --p 一份数值同时喂填充宽度与滑块位置（base.css 的 .slider 基元） */
+    expect(line.style.getPropertyValue('--p')).toBe('25.00%');
 
-    /* 拖拽到 50% */
-    fireEvent.pointerMove(wave, { clientX: 300, pointerId: 1 });
+    /* 拖到 50% */
+    fireEvent.pointerMove(line, { clientX: 400, pointerId: 1 });
     expect(store.getState().time).toBeCloseTo(126, 5);
-    expect(document.querySelector('#waveTip')?.textContent).toBe('2:06');
-    fireEvent.pointerUp(wave, { pointerId: 1 });
-    fireEvent.pointerMove(wave, { clientX: 350, pointerId: 1 });
+    expect(document.querySelector('#seekTip')?.textContent).toBe('2:06');
+    fireEvent.pointerUp(line, { pointerId: 1 });
+    /* 抬手之后的移动只报气泡，不再 seek */
+    fireEvent.pointerMove(line, { clientX: 450, pointerId: 1 });
     expect(store.getState().time).toBeCloseTo(126, 5);
+    expect(document.querySelector('#seekTip')?.textContent).toBe('2:37');
+    /* 指针离开轨道后气泡回到播放头（键盘步进时读的是「现在在哪」而不是上次指着哪） */
+    fireEvent.pointerLeave(line);
+    expect(document.querySelector('#seekTip')?.textContent).toBe('2:06');
 
-    /* 竖条已播段与头部游标 */
+    /* 音浪行只剩底色：已播段、头部游标与裁剪宽度仍跟着播放头走 */
     const played = document.querySelectorAll('.wave__bar.is-played').length;
     const totalBars = document.querySelectorAll('.wave__bar').length;
     expect(played).toBeGreaterThan(0);
@@ -814,20 +947,12 @@ describe('PlayerPage', () => {
     expect(idleD.split('M').length - 1).toBe(1);
     expect(idleD).toBe(document.querySelector('#wavePathPlay')?.getAttribute('d'));
 
-    /* 切到波浪线：隐藏的 bars 宽度为 0 时仍应使用 svg 轨道命中 */
+    /* 换形态不改 seek 归属：波浪线下这一行照样只是着色 */
     act(() => store.getState().setWave('line'));
-    (bars as unknown as { getBoundingClientRect: () => DOMRect }).getBoundingClientRect = () => rect(0, 0, 0, 0);
-    const lineEl = document.querySelector('#waveLine') as unknown as Element;
-    lineEl.getBoundingClientRect = () => rect(100, 200, 400, 40);
-    const waveNow = screen.getByRole('slider', { name: '播放进度' });
-    fireEvent.pointerDown(waveNow, { clientX: 300, pointerId: 2 });
+    fireEvent.pointerDown(wave, { clientX: 300, pointerId: 2 });
     expect(store.getState().time).toBeCloseTo(126, 5);
-    expect(store.getState().time).not.toBeCloseTo(251.8, 1);
-    fireEvent.pointerMove(waveNow, { clientX: 200, pointerId: 2 });
-    expect(store.getState().time).toBeCloseTo(63, 5);
-    expect(waveNow).toHaveAttribute('aria-valuetext', '1:03 / 4:12');
-    expect(document.querySelector('#waveClipRect')?.getAttribute('width')).toBe('250');
-    fireEvent.pointerUp(waveNow, { pointerId: 2 });
+    expect(store.getState().time).not.toBeCloseTo(63, 1);
+    expect(document.querySelector('#waveClipRect')?.getAttribute('width')).toBe('500');
 
     /* 头部索引在末尾夹紧 */
     act(() => store.getState().seek(251.9));

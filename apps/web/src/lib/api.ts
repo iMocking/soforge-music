@@ -79,6 +79,28 @@ export function clearToken(): void {
   setToken('');
 }
 
+/* 已认证请求收到 401 时通知会话层：任何接口先撞上过期票都能统一清票/降级，
+   不必让每个调用点各写一遍。公开端点匿名重试后的 401 不触发（游客本来就没票）。 */
+type UnauthorizedListener = () => void;
+const unauthorizedListeners = new Set<UnauthorizedListener>();
+
+export function onUnauthorized(listener: UnauthorizedListener): () => void {
+  unauthorizedListeners.add(listener);
+  return () => {
+    unauthorizedListeners.delete(listener);
+  };
+}
+
+function notifyUnauthorized(): void {
+  for (const listener of [...unauthorizedListeners]) {
+    try {
+      listener();
+    } catch {
+      /* 通知失败不能盖住原本的 ApiError */
+    }
+  }
+}
+
 /**
  * 取流地址。交给 <audio> / audioEngine.loadTrack 直接用：
  * 后端按出口不同会回 302（自家桶预签名 / 上游直连）或 200（代理中转），浏览器自己跟随。
@@ -170,6 +192,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
 
   const body = await parse(res);
   if (!res.ok) {
+    if (res.status === 401 && !isPublic) notifyUnauthorized();
     // 后端自己回的 5xx 一定带 error 文案（response.go 的信封）；空 body 的 500 只有
     // 「同源代理连不上后端」这一种来源，直说 HTTP 500 只会让人去查错地方。
     const viaProxy = res.status >= 500 && !body.error && !body.code;
@@ -410,3 +433,670 @@ export async function removeFavorite(id: number): Promise<number> {
   return posInt(data?.removed) || rowId;
 }
 
+
+/* ==========================================================================
+   曲库目录：/api/v1/catalog/tracks 与 /api/v1/catalog/albums
+   --------------------------------------------------------------------------
+   rbac.go 给了 guest 只读：不带票也能查，带废票时 request 会清票匿名重试。
+   tracks 是落库行（ApiTrackRow，数字主键 + externalId），albums 按（专辑名, 歌手）聚合。
+   ========================================================================== */
+
+/** 目录筛选与分页：q 模糊匹配曲名/歌手/专辑；album / artist 精确过滤；limit 上限 200 */
+export interface CatalogFilter {
+  q?: string;
+  album?: string;
+  artist?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface CatalogTracksResult {
+  tracks: ApiTrackRow[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+/** `internal/store/library.go` 的 AlbumGroup JSON */
+export interface ApiAlbumGroup {
+  name: string;
+  artist: string;
+  trackCount: number;
+  artworkUrl?: string;
+}
+
+export interface CatalogAlbumsResult {
+  albums: ApiAlbumGroup[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+function catalogQuery(filter: CatalogFilter = {}): string {
+  const q = new URLSearchParams();
+  const query = str(filter.q);
+  if (query) q.set('q', query);
+  const album = str(filter.album);
+  if (album) q.set('album', album);
+  const artist = str(filter.artist);
+  if (artist) q.set('artist', artist);
+  const limit = posInt(filter.limit);
+  if (limit > 0) q.set('limit', String(limit));
+  const offset = Number(filter.offset);
+  if (Number.isFinite(offset) && offset > 0) q.set('offset', String(Math.round(offset)));
+  const text = q.toString();
+  return text ? `?${text}` : '';
+}
+
+/** 曲库曲目列表（游客可读）。空结果与缺字段一律收敛成数组 + 非负计数 */
+export async function fetchCatalogTracks(filter: CatalogFilter = {}): Promise<CatalogTracksResult> {
+  const data = await request<Partial<CatalogTracksResult>>(`/catalog/tracks${catalogQuery(filter)}`, {
+    public: true,
+  });
+  return {
+    tracks: Array.isArray(data?.tracks) ? data.tracks : [],
+    total: posInt(data?.total),
+    limit: posInt(data?.limit),
+    offset: posInt(data?.offset),
+  };
+}
+
+/** 曲库专辑聚合（游客可读），不含空专辑名曲目 */
+export async function fetchCatalogAlbums(filter: CatalogFilter = {}): Promise<CatalogAlbumsResult> {
+  const data = await request<Partial<CatalogAlbumsResult>>(`/catalog/albums${catalogQuery(filter)}`, {
+    public: true,
+  });
+  return {
+    albums: Array.isArray(data?.albums) ? data.albums : [],
+    total: posInt(data?.total),
+    limit: posInt(data?.limit),
+    offset: posInt(data?.offset),
+  };
+}
+
+/* ==========================================================================
+   用户歌单：/api/v1/library/playlists（rbac.go 只发给 listener，游客 401）
+   --------------------------------------------------------------------------
+   歌单名 ≤ 40 字、简介 ≤ 200 字、每人 ≤ 200 张、每单 ≤ 2000 首，与 playlistStore.ts 同口径；
+   入单可用本地曲目 ID（trackIds）或上游曲目 JSON（tracks，服务端先 upsert 落库）。
+   ========================================================================== */
+
+export interface ApiPlaylistSummary {
+  id: number;
+  name: string;
+  description: string;
+  trackCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ApiPlaylistListResult {
+  playlists: ApiPlaylistSummary[];
+  total: number;
+  limit: number;
+}
+
+export interface ApiPlaylistDetail {
+  playlist: ApiPlaylistSummary;
+  tracks: ApiTrackRow[];
+}
+
+export interface AddPlaylistTracksResult {
+  playlistId: number;
+  added: number;
+  total: number;
+}
+
+export interface ReplacePlaylistTracksResult {
+  playlistId: number;
+  total: number;
+  playlist: ApiPlaylistSummary;
+}
+
+function playlistIdOf(id: number): number {
+  const n = posInt(id);
+  if (!(n > 0)) {
+    throw new ApiError(400, 'bad_request', '歌单 id 不是合法数字');
+  }
+  return n;
+}
+
+function jsonBody(method: string, body: unknown): RequestInit {
+  return {
+    method,
+    body: JSON.stringify(body),
+    headers: { 'Content-Type': 'application/json' },
+  };
+}
+
+export async function listPlaylists(limit = 50): Promise<ApiPlaylistListResult> {
+  const q = new URLSearchParams({ limit: String(posInt(limit) || 50) });
+  const data = await request<{ playlists?: ApiPlaylistSummary[]; total?: number; limit?: number }>(
+    `/library/playlists?${q.toString()}`,
+  );
+  return {
+    playlists: Array.isArray(data?.playlists) ? data.playlists : [],
+    total: posInt(data?.total),
+    limit: posInt(data?.limit),
+  };
+}
+
+export async function createPlaylist(name: string, description = ''): Promise<ApiPlaylistSummary> {
+  if (!str(name)) {
+    throw new ApiError(400, 'bad_request', '歌单名不能为空');
+  }
+  const data = await request<ApiPlaylistSummary>(
+    '/library/playlists',
+    jsonBody('POST', { name, description }),
+  );
+  return data as ApiPlaylistSummary;
+}
+
+export async function getPlaylist(id: number): Promise<ApiPlaylistDetail> {
+  const pid = playlistIdOf(id);
+  const data = await request<Partial<ApiPlaylistDetail>>(`/library/playlists/${pid}`);
+  return {
+    playlist: data?.playlist as ApiPlaylistSummary,
+    tracks: Array.isArray(data?.tracks) ? data.tracks : [],
+  };
+}
+
+/** PATCH 语义：只发出现的字段，name 与 description 至少给一个（后端同款校验） */
+export async function updatePlaylist(
+  id: number,
+  patch: { name?: string; description?: string },
+): Promise<ApiPlaylistSummary> {
+  const pid = playlistIdOf(id);
+  const body: { name?: string; description?: string } = {};
+  if (patch.name !== undefined) body.name = patch.name;
+  if (patch.description !== undefined) body.description = patch.description;
+  if (body.name === undefined && body.description === undefined) {
+    throw new ApiError(400, 'bad_request', '至少需要 name 或 description');
+  }
+  const data = await request<ApiPlaylistSummary>(
+    `/library/playlists/${pid}`,
+    jsonBody('PATCH', body),
+  );
+  return data as ApiPlaylistSummary;
+}
+
+export async function deletePlaylist(id: number): Promise<number> {
+  const pid = playlistIdOf(id);
+  const data = await request<{ deleted?: number }>(`/library/playlists/${pid}`, { method: 'DELETE' });
+  return posInt(data?.deleted) || pid;
+}
+
+/** 入单：trackIds（本地行 id）或 tracks（上游曲目，服务端 upsert）；重复曲目会被跳过计入 total */
+export async function addPlaylistTracks(
+  id: number,
+  input: { trackIds?: number[]; tracks?: ApiTrack[] },
+): Promise<AddPlaylistTracksResult> {
+  const pid = playlistIdOf(id);
+  const trackIds = Array.isArray(input.trackIds)
+    ? input.trackIds.map((n) => posInt(n)).filter((n) => n > 0)
+    : undefined;
+  const tracks = Array.isArray(input.tracks) ? input.tracks.map(musicTrackBody) : undefined;
+  if (!trackIds?.length && !tracks?.length) {
+    throw new ApiError(400, 'bad_request', '需要 trackIds 或 tracks');
+  }
+  const body: { trackIds?: number[]; tracks?: ApiTrack[] } = {};
+  if (trackIds?.length) body.trackIds = trackIds;
+  if (tracks?.length) body.tracks = tracks;
+  const data = await request<Partial<AddPlaylistTracksResult>>(
+    `/library/playlists/${pid}/tracks`,
+    jsonBody('POST', body),
+  );
+  return {
+    playlistId: posInt(data?.playlistId) || pid,
+    added: posInt(data?.added),
+    total: posInt(data?.total),
+  };
+}
+
+/** 后端 store.MaxTracksPerPlaylist —— 本地先挡一道，避免发一个必 400 的超大请求 */
+export const MAX_PLAYLIST_TRACKS = 2000;
+
+/**
+ * 整体替换歌单曲目（排列即展示顺序，空数组表示清空）。
+ * trackIds（落库行 id）与 tracks（上游曲目 JSON，服务端先 upsert）必须且只能传一种；
+ * 成功返回最新摘要（含 trackCount 与 updatedAt），同步层据此更新远端基线。
+ */
+export async function replacePlaylistTracks(
+  id: number,
+  input: { trackIds?: number[]; tracks?: ApiTrack[] },
+): Promise<ReplacePlaylistTracksResult> {
+  const pid = playlistIdOf(id);
+  const hasIds = input?.trackIds !== undefined;
+  const hasTracks = input?.tracks !== undefined;
+  if (!hasIds && !hasTracks) {
+    throw new ApiError(400, 'bad_request', 'trackIds 与 tracks 必须且只能传一种');
+  }
+  if (hasIds && hasTracks) {
+    throw new ApiError(400, 'bad_request', 'trackIds 与 tracks 必须且只能传一种');
+  }
+  let body: { trackIds?: number[]; tracks?: ApiTrack[] };
+  if (hasIds) {
+    const raw = Array.isArray(input.trackIds) ? input.trackIds : null;
+    if (!raw) {
+      throw new ApiError(400, 'bad_request', 'trackIds 需要正整数数组');
+    }
+    if (raw.length > MAX_PLAYLIST_TRACKS) {
+      throw new ApiError(400, 'bad_request', `歌单最多收录 ${MAX_PLAYLIST_TRACKS} 首`);
+    }
+    const trackIds = raw.map((n) => posInt(n));
+    if (trackIds.some((n) => !(n > 0))) {
+      throw new ApiError(400, 'bad_request', 'trackIds 需要正整数数组');
+    }
+    if (new Set(trackIds).size !== trackIds.length) {
+      throw new ApiError(400, 'bad_request', 'trackIds 不能包含重复曲目');
+    }
+    body = { trackIds };
+  } else {
+    const raw = Array.isArray(input.tracks) ? input.tracks : null;
+    if (!raw) {
+      throw new ApiError(400, 'bad_request', 'tracks 需要曲目数组');
+    }
+    if (raw.length > MAX_PLAYLIST_TRACKS) {
+      throw new ApiError(400, 'bad_request', `歌单最多收录 ${MAX_PLAYLIST_TRACKS} 首`);
+    }
+    const seen = new Set<string>();
+    const tracks: ApiTrack[] = [];
+    for (const item of raw) {
+      const source = str(item?.source);
+      const tid = str(item?.id);
+      if (!source || !tid) {
+        throw new ApiError(400, 'bad_request', 'tracks 里每项都需要 source 与 id');
+      }
+      const key = `${source}\u0000${tid}`;
+      if (seen.has(key)) {
+        throw new ApiError(400, 'bad_request', 'tracks 不能包含重复曲目');
+      }
+      seen.add(key);
+      tracks.push(musicTrackBody(item));
+    }
+    body = { tracks };
+  }
+  const data = await request<
+    Partial<{ playlistId: number; total: number; playlist: Partial<ApiPlaylistSummary> }>
+  >(`/library/playlists/${pid}/tracks`, jsonBody('PUT', body));
+  const rawSummary = data?.playlist && typeof data.playlist === 'object' ? data.playlist : {};
+  const playlist: ApiPlaylistSummary = {
+    id: posInt(rawSummary.id) || pid,
+    name: str(rawSummary.name),
+    description: str(rawSummary.description),
+    trackCount: posInt(rawSummary.trackCount),
+    createdAt: str(rawSummary.createdAt),
+    updatedAt: str(rawSummary.updatedAt),
+  };
+  return {
+    playlistId: posInt(data?.playlistId) || pid,
+    total: data?.total === undefined ? playlist.trackCount : posInt(data?.total),
+    playlist,
+  };
+}
+
+export async function removePlaylistTrack(
+  id: number,
+  trackId: number,
+): Promise<{ removed: number; playlistId: number }> {
+  const pid = playlistIdOf(id);
+  const tid = posInt(trackId);
+  if (!(tid > 0)) {
+    throw new ApiError(400, 'bad_request', 'trackId 不是合法数字');
+  }
+  const data = await request<{ removed?: number; playlistId?: number }>(
+    `/library/playlists/${pid}/tracks/${tid}`,
+    { method: 'DELETE' },
+  );
+  return {
+    removed: posInt(data?.removed) || tid,
+    playlistId: posInt(data?.playlistId) || pid,
+  };
+}
+
+/* ==========================================================================
+   播放队列：/api/v1/library/queue（rbac.go 只发给 listener，游客 401）
+   --------------------------------------------------------------------------
+   每个用户一份队列快照：PUT 整体替换曲目顺序与当前曲目标识（trackIds 是落库行 id，
+   排列即播放顺序，空数组表示清空），GET 读回摘要 + 展开后的曲目行，DELETE 清空。
+   ========================================================================== */
+
+export type ApiQueueRepeat = 'all' | 'one' | 'off';
+
+export interface ApiQueueSummary {
+  trackCount: number;
+  currentTrackId: number | null;
+  updatedAt?: string | null;
+  /* 播放状态字段：旧服务端可能缺省，消费方用 parseRemoteQueue 统一判缺 */
+  shuffle?: boolean;
+  repeat?: ApiQueueRepeat;
+  playing?: boolean;
+  positionSeconds?: number;
+  volume?: number;
+  muted?: boolean;
+}
+
+export interface ApiQueueDetail {
+  queue: ApiQueueSummary;
+  tracks: ApiTrackRow[];
+}
+
+export interface SaveQueueInput {
+  /** 落库行 id 列表（既有路径）：排列即播放顺序，空数组表示清空 */
+  trackIds?: number[];
+  /** 原始曲目列表（上游形制）：服务端先按 source+id upsert 成主键再入队；与 trackIds 二选一 */
+  tracks?: ApiTrack[];
+  /** 当前播放曲目在队列中的行 id；省略或 null 表示没有当前曲目 */
+  currentTrackId?: number | null;
+  /** 当前播放曲目在本次提交队列中的下标；与 currentTrackId 二选一 */
+  currentIndex?: number | null;
+  /* 播放状态（均可选：省略时服务端保留既有快照值，首次保存用默认值） */
+  shuffle?: boolean;
+  repeat?: ApiQueueRepeat;
+  playing?: boolean;
+  /** 当前曲目已播放秒数，0..86400，服务端四舍五入到毫秒 */
+  positionSeconds?: number;
+  /** 音量 0..100 的整数 */
+  volume?: number;
+  muted?: boolean;
+}
+
+/** 后端 store.MaxQueueTracks —— 本地先挡一道，避免发一个必 400 的超大请求 */
+export const MAX_QUEUE_TRACKS = 2000;
+/** 后端 store.MaxQueuePositionSeconds（24 小时）—— 挡住明显越界的脏进度 */
+export const MAX_QUEUE_POSITION_SECONDS = 24 * 60 * 60;
+
+function queuePlaybackFieldsOf(q: Partial<ApiQueueSummary>): Partial<ApiQueueSummary> {
+  const out: Partial<ApiQueueSummary> = {};
+  if (typeof q.shuffle === 'boolean') out.shuffle = q.shuffle;
+  if (q.repeat === 'all' || q.repeat === 'one' || q.repeat === 'off') out.repeat = q.repeat;
+  if (typeof q.playing === 'boolean') out.playing = q.playing;
+  if (
+    typeof q.positionSeconds === 'number' &&
+    Number.isFinite(q.positionSeconds) &&
+    q.positionSeconds >= 0 &&
+    q.positionSeconds <= MAX_QUEUE_POSITION_SECONDS
+  ) {
+    out.positionSeconds = Math.round(q.positionSeconds * 1000) / 1000;
+  }
+  if (typeof q.volume === 'number' && Number.isInteger(q.volume) && q.volume >= 0 && q.volume <= 100) {
+    out.volume = q.volume;
+  }
+  if (typeof q.muted === 'boolean') out.muted = q.muted;
+  return out;
+}
+
+function queueDetailOf(data: Partial<ApiQueueDetail> | undefined): ApiQueueDetail {
+  const q = data?.queue && typeof data.queue === 'object' ? data.queue : ({} as Partial<ApiQueueSummary>);
+  const currentId =
+    q.currentTrackId === null || q.currentTrackId === undefined ? null : posInt(q.currentTrackId) || null;
+  const updatedAt = typeof q.updatedAt === 'string' && q.updatedAt.trim() ? q.updatedAt.trim() : null;
+  return {
+    queue: {
+      trackCount: posInt(q.trackCount),
+      currentTrackId: currentId,
+      updatedAt,
+      ...queuePlaybackFieldsOf(q),
+    },
+    tracks: Array.isArray(data?.tracks) ? data.tracks : [],
+  };
+}
+
+export async function getQueue(): Promise<ApiQueueDetail> {
+  const data = await request<Partial<ApiQueueDetail>>('/library/queue');
+  return queueDetailOf(data);
+}
+
+/**
+ * 整体保存队列顺序与当前曲目。两种载荷二选一：
+ * - `trackIds` + `currentTrackId`：既有落库行路径（本地先挡非法/重复 id 与不属于队列的 currentTrackId）；
+ * - `tracks` + `currentIndex`：尚未落库的远端曲目路径（本地先挡空身份/重复/超长/越界下标）。
+ */
+export async function saveQueue(input: SaveQueueInput): Promise<ApiQueueDetail> {
+  const hasIds = input?.trackIds !== undefined;
+  const hasTracks = input?.tracks !== undefined;
+  if (!hasIds && !hasTracks) {
+    throw new ApiError(400, 'bad_request', 'trackIds 需要正整数数组');
+  }
+  if (hasIds && hasTracks) {
+    throw new ApiError(400, 'bad_request', 'trackIds 与 tracks 只能传一种');
+  }
+  if (input.currentTrackId !== undefined && input.currentIndex !== undefined) {
+    throw new ApiError(400, 'bad_request', 'currentTrackId 与 currentIndex 只能传一种');
+  }
+
+  let body: {
+    trackIds?: number[];
+    tracks?: ApiTrack[];
+    currentTrackId?: number | null;
+    currentIndex?: number | null;
+    shuffle?: boolean;
+    repeat?: ApiQueueRepeat;
+    playing?: boolean;
+    positionSeconds?: number;
+    volume?: number;
+    muted?: boolean;
+  };
+  let size = 0;
+
+  if (hasIds) {
+    const raw = Array.isArray(input.trackIds) ? input.trackIds : null;
+    if (!raw) {
+      throw new ApiError(400, 'bad_request', 'trackIds 需要正整数数组');
+    }
+    const trackIds = raw.map((n) => posInt(n));
+    if (trackIds.some((n) => !(n > 0))) {
+      throw new ApiError(400, 'bad_request', 'trackIds 需要正整数数组');
+    }
+    if (new Set(trackIds).size !== trackIds.length) {
+      throw new ApiError(400, 'bad_request', 'trackIds 不能包含重复曲目');
+    }
+    body = { trackIds };
+    size = trackIds.length;
+  } else {
+    const raw = Array.isArray(input.tracks) ? input.tracks : null;
+    if (!raw) {
+      throw new ApiError(400, 'bad_request', 'tracks 需要曲目数组');
+    }
+    if (raw.length > MAX_QUEUE_TRACKS) {
+      throw new ApiError(400, 'bad_request', `队列最多 ${MAX_QUEUE_TRACKS} 首`);
+    }
+    const seen = new Set<string>();
+    const tracks: ApiTrack[] = [];
+    for (const item of raw) {
+      const source = str(item?.source);
+      const id = str(item?.id);
+      if (!source || !id) {
+        throw new ApiError(400, 'bad_request', 'tracks 里每项都需要 source 与 id');
+      }
+      const key = `${source}\u0000${id}`;
+      if (seen.has(key)) {
+        throw new ApiError(400, 'bad_request', 'tracks 不能包含重复曲目');
+      }
+      seen.add(key);
+      tracks.push(musicTrackBody(item));
+    }
+    body = { tracks };
+    size = tracks.length;
+  }
+
+  if (input.currentTrackId !== undefined) {
+    if (input.currentTrackId === null) {
+      body.currentTrackId = null;
+    } else {
+      const cur = posInt(input.currentTrackId);
+      if (!(cur > 0)) {
+        throw new ApiError(400, 'bad_request', 'currentTrackId 不是合法数字');
+      }
+      if (hasIds && !(body.trackIds ?? []).includes(cur)) {
+        throw new ApiError(400, 'bad_request', 'currentTrackId 必须属于队列');
+      }
+      body.currentTrackId = cur;
+    }
+  } else if (input.currentIndex !== undefined) {
+    if (input.currentIndex === null) {
+      body.currentIndex = null;
+    } else {
+      const rawIndex = input.currentIndex;
+      if (!Number.isInteger(rawIndex) || rawIndex < 0 || rawIndex >= size) {
+        throw new ApiError(400, 'bad_request', 'currentIndex 必须是队列内的位置');
+      }
+      body.currentIndex = rawIndex;
+    }
+  }
+
+  if (input.shuffle !== undefined) {
+    if (typeof input.shuffle !== 'boolean') {
+      throw new ApiError(400, 'bad_request', 'shuffle 需要布尔值');
+    }
+    body.shuffle = input.shuffle;
+  }
+  if (input.repeat !== undefined) {
+    if (input.repeat !== 'all' && input.repeat !== 'one' && input.repeat !== 'off') {
+      throw new ApiError(400, 'bad_request', 'repeat 必须是 all、one 或 off');
+    }
+    body.repeat = input.repeat;
+  }
+  if (input.playing !== undefined) {
+    if (typeof input.playing !== 'boolean') {
+      throw new ApiError(400, 'bad_request', 'playing 需要布尔值');
+    }
+    body.playing = input.playing;
+  }
+  if (input.positionSeconds !== undefined) {
+    const pos = input.positionSeconds;
+    if (
+      typeof pos !== 'number' ||
+      !Number.isFinite(pos) ||
+      pos < 0 ||
+      pos > MAX_QUEUE_POSITION_SECONDS
+    ) {
+      throw new ApiError(400, 'bad_request', 'positionSeconds 必须是 0 到 86400 之间的秒数');
+    }
+    body.positionSeconds = Math.round(pos * 1000) / 1000;
+  }
+  if (input.volume !== undefined) {
+    const vol = input.volume;
+    if (typeof vol !== 'number' || !Number.isInteger(vol) || vol < 0 || vol > 100) {
+      throw new ApiError(400, 'bad_request', 'volume 必须是 0 到 100 的整数');
+    }
+    body.volume = vol;
+  }
+  if (input.muted !== undefined) {
+    if (typeof input.muted !== 'boolean') {
+      throw new ApiError(400, 'bad_request', 'muted 需要布尔值');
+    }
+    body.muted = input.muted;
+  }
+
+  const data = await request<Partial<ApiQueueDetail>>('/library/queue', jsonBody('PUT', body));
+  return queueDetailOf(data);
+}
+
+export async function clearQueue(): Promise<{ cleared: boolean; removed: number }> {
+  const data = await request<{ cleared?: boolean; removed?: number }>('/library/queue', {
+    method: 'DELETE',
+  });
+  return {
+    cleared: data?.cleared !== false,
+    removed: posInt(data?.removed),
+  };
+}
+
+/* ==========================================================================
+   账户认证：/api/v1/auth/email-code、/auth/login（公开）与 /me（需要登录）
+   --------------------------------------------------------------------------
+   后端契约（handlers_auth.go）：
+   - 发码成功 {`sent:true, expiresInSeconds}`；未启用 503；限流 429 + Retry-After；
+   - 登录成功 {`token, expiresAt, user`}；坏码 401 `验证码不正确或已过期`；
+   - /me 返回 {`user, favorites`}（favorites 是数字计数）；游客 401。
+   这里只做信封归一化与基本形状校验，错误文案一律保留服务端口径。
+   ========================================================================== */
+
+export interface ApiUser {
+  id: number;
+  email: string;
+  nickname: string;
+  role: string;
+  emailVerified: boolean;
+  createdAt: string;
+}
+
+export interface EmailCodeResult {
+  sent: boolean;
+  expiresInSeconds: number;
+}
+
+export interface LoginResult {
+  token: string;
+  expiresAt: string;
+  user: ApiUser;
+}
+
+export interface MeResult {
+  user: ApiUser;
+  favorites: number;
+}
+
+function userOf(raw: unknown): ApiUser {
+  const u = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  return {
+    id: posInt(u.id),
+    email: str(u.email),
+    nickname: str(u.nickname),
+    role: str(u.role),
+    emailVerified: u.emailVerified === true,
+    createdAt: str(u.createdAt),
+  };
+}
+
+function cleanEmail(email: unknown): string {
+  return str(email).trim();
+}
+
+/** 发送 6 位邮箱验证码。响应刻意不暴露账号是否存在；限流/未启用由 ApiError 原样交给界面。 */
+export async function requestEmailCode(email: string): Promise<EmailCodeResult> {
+  const clean = cleanEmail(email);
+  if (!clean) {
+    throw new ApiError(400, 'bad_request', '需要邮箱地址');
+  }
+  const data = await request<{ sent?: unknown; expiresInSeconds?: unknown }>('/auth/email-code', {
+    ...jsonBody('POST', { email: clean }),
+    public: true,
+  });
+  return {
+    sent: data?.sent !== false,
+    expiresInSeconds: posInt(data?.expiresInSeconds) || 300,
+  };
+}
+
+/** 邮箱验证码登录：首次登录由后端自动建号，成功后直接拿 token 进会话。 */
+export async function loginWithEmailCode(email: string, code: string): Promise<LoginResult> {
+  const clean = cleanEmail(email);
+  const cleanCode = str(code).trim();
+  if (!clean || !cleanCode) {
+    throw new ApiError(400, 'bad_request', '需要 email 与 code');
+  }
+  const data = await request<{ token?: unknown; expiresAt?: unknown; user?: unknown }>('/auth/login', {
+    ...jsonBody('POST', { email: clean, code: cleanCode }),
+    public: true,
+  });
+  const token = str(data?.token);
+  if (!token) {
+    throw new ApiError(500, 'internal_error', '登录响应缺少令牌');
+  }
+  return {
+    token,
+    expiresAt: str(data?.expiresAt),
+    user: userOf(data?.user),
+  };
+}
+
+/** 读取当前登录用户与收藏计数（游客 401，由调用方决定是否清会话）。 */
+export async function fetchMe(): Promise<MeResult> {
+  const data = await request<{ user?: unknown; favorites?: unknown }>('/me');
+  return {
+    user: userOf(data?.user),
+    favorites: posInt(data?.favorites),
+  };
+}

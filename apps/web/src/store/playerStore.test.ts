@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { TRACKS } from '../data/music';
+import { TRACKS, seededPlayerState } from '../test/fixtures';
 import {
   DEFAULT_BLUR,
   PERSIST_VERSION,
@@ -14,12 +14,23 @@ import {
 } from './playerStore';
 
 function resetStore() {
-  usePlayerStore.setState({ ...createInitialData() });
+  usePlayerStore.setState({ ...seededPlayerState() });
 }
 
 describe('playerStore', () => {
   beforeEach(() => {
     resetStore();
+  });
+
+  it('production initial state is an empty remote-only catalog', () => {
+    const initial = createInitialData();
+    expect(initial.tracks).toEqual([]);
+    expect(initial.catalogKind).toBe('empty');
+    expect(initial.order).toEqual([]);
+    expect(initial.idx).toBe(0);
+    expect(initial.playing).toBe(false);
+    expect(selectCurrentTrack(initial as never)).toBeNull();
+    expect(initial).not.toHaveProperty('liked');
   });
 
   it('has design defaults', () => {
@@ -52,7 +63,7 @@ describe('playerStore', () => {
     expect(s).not.toHaveProperty('refreshFavorites');
     expect(s.legacyLiked).toEqual([]);
     expect(createInitialData()).not.toHaveProperty('liked');
-    expect(selectCurrentTrack(s).id).toBe('t1');
+    expect(selectCurrentTrack(s)?.id).toBe('t1');
   });
 
   it('next/prev follow queue, repeat and wrap rules', () => {
@@ -101,12 +112,12 @@ describe('playerStore', () => {
     const store = usePlayerStore;
     store.setState({ idx: 3, repeat: 'one', shuffle: true, playing: true, time: 240 });
     const before = store.getState();
-    const idBefore = selectCurrentTrack(before).id;
+    const idBefore = selectCurrentTrack(before)?.id;
     store.getState().next(true);
     const s = store.getState();
 
     /* 用户可见结果：还是同一首、进度回到 0:00、状态仍是「正在播放」 */
-    expect(selectCurrentTrack(s).id).toBe(idBefore);
+    expect(selectCurrentTrack(s)?.id).toBe(idBefore);
     expect(s.idx).toBe(3);
     expect(s.time).toBe(0);
     expect(s.playing).toBe(true);
@@ -223,7 +234,7 @@ describe('playerStore', () => {
     /* 当前置顶后其余按 bits 降序、采样率降序（同分保持原顺序） */
     expect(ids.slice(1)).toEqual(['t7', 't1', 't8', 't2', 't5', 't3', 't6']);
     expect(s.idx).toBe(0);
-    expect(selectCurrentTrack(s).id).toBe('t4');
+    expect(selectCurrentTrack(s)?.id).toBe('t4');
   });
 
   it('removes queue items with current/previous index semantics', () => {
@@ -232,7 +243,7 @@ describe('playerStore', () => {
     expect(store.getState().removeFromQueue('t3')).toBe('removed');
     expect(store.getState().order).toHaveLength(7);
     expect(store.getState().idx).toBe(0);
-    expect(selectCurrentTrack(store.getState()).id).toBe('t1');
+    expect(selectCurrentTrack(store.getState())?.id).toBe('t1');
 
     /* 移除当前之前的曲目：idx 前移 */
     store.setState({ idx: 2, time: 30, playing: false });
@@ -240,14 +251,14 @@ describe('playerStore', () => {
     expect(store.getState().idx).toBe(1);
     expect(store.getState().time).toBe(30);
     expect(store.getState().playing).toBe(false);
-    expect(selectCurrentTrack(store.getState()).id).toBe('t4');
+    expect(selectCurrentTrack(store.getState())?.id).toBe('t4');
 
     /* 移除当前曲目：切到同位置下一首，从头开始，保留播放状态 */
     expect(store.getState().removeFromQueue('t4')).toBe('removed');
     expect(store.getState().idx).toBe(1);
     expect(store.getState().time).toBe(0);
     expect(store.getState().playing).toBe(false);
-    expect(selectCurrentTrack(store.getState()).id).toBe('t5');
+    expect(selectCurrentTrack(store.getState())?.id).toBe('t5');
 
     /* 移除当前末尾曲目：切到上一首 */
     const order = store.getState().order;
@@ -257,12 +268,13 @@ describe('playerStore', () => {
     const beforeTrackId = TRACKS[order[lastPos - 1]].id;
     expect(store.getState().removeFromQueue(lastId)).toBe('removed');
     expect(store.getState().idx).toBe(lastPos - 1);
-    expect(selectCurrentTrack(store.getState()).id).toBe(beforeTrackId);
+    expect(selectCurrentTrack(store.getState())?.id).toBe(beforeTrackId);
 
     /* 仅剩一首时拒绝删除 */
     store.getState().clearQueue();
     expect(store.getState().order).toHaveLength(1);
-    const onlyId = selectCurrentTrack(store.getState()).id;
+    const onlyId = selectCurrentTrack(store.getState())?.id;
+    if (!onlyId) throw new Error('夹具队列清空后应当仍留着当前那一首');
     expect(store.getState().removeFromQueue(onlyId)).toBe('last');
     expect(store.getState().order).toHaveLength(1);
     expect(store.getState().removeFromQueue('nope')).toBe('missing');
@@ -271,14 +283,47 @@ describe('playerStore', () => {
   it('clearQueue keeps current track as the only item without interrupting playback', () => {
     const store = usePlayerStore;
     store.setState({ idx: 4, time: 42.5, playing: false });
-    const curId = selectCurrentTrack(store.getState()).id;
+    const curId = selectCurrentTrack(store.getState())?.id;
     store.getState().clearQueue();
     const s = store.getState();
     expect(s.order).toEqual([4]);
     expect(s.idx).toBe(0);
     expect(s.time).toBe(42.5);
     expect(s.playing).toBe(false);
-    expect(selectCurrentTrack(s).id).toBe(curId);
+    expect(selectCurrentTrack(s)?.id).toBe(curId);
+  });
+
+  it('reorderQueue moves an item and keeps the current track identity and progress', () => {
+    const store = usePlayerStore;
+    store.setState({ idx: 2, time: 33, playing: false });
+    const before = store.getState();
+    expect(selectCurrentTrack(before)?.id).toBe('t3');
+
+    /* 把第 1 首 (t1) 拖到第 5 位：当前曲 t3 从下标 2 挪到 1，播放进度/状态与 epoch 不动 */
+    expect(store.getState().reorderQueue(0, 4)).toBe(true);
+    let s = store.getState();
+    expect(s.order.map((i) => s.tracks[i].id)).toEqual(['t2', 't3', 't4', 't5', 't1', 't6', 't7', 't8']);
+    expect(s.idx).toBe(1);
+    expect(selectCurrentTrack(s)?.id).toBe('t3');
+    expect(s.time).toBe(33);
+    expect(s.playing).toBe(false);
+    expect(s.trackEpoch).toBe(before.trackEpoch);
+    expect(s.seekNonce).toBe(before.seekNonce);
+
+    /* 把当前曲拖到队尾：idx 跟到末尾，当前曲身份不变 */
+    expect(store.getState().reorderQueue(1, 7)).toBe(true);
+    s = store.getState();
+    expect(s.order.map((i) => s.tracks[i].id)).toEqual(['t2', 't4', 't5', 't1', 't6', 't7', 't8', 't3']);
+    expect(s.idx).toBe(7);
+    expect(selectCurrentTrack(s)?.id).toBe('t3');
+
+    /* 原地不动、越界、非整数都是 no-op，不改变队列 */
+    const orderBefore = s.order.slice();
+    expect(store.getState().reorderQueue(2, 2)).toBe(false);
+    expect(store.getState().reorderQueue(-1, 0)).toBe(false);
+    expect(store.getState().reorderQueue(0, 8)).toBe(false);
+    expect(store.getState().reorderQueue(0.5, 1)).toBe(false);
+    expect(store.getState().order).toEqual(orderBefore);
   });
 
   it('playTrackById appends missing tracks to the queue and returns to now view', () => {
@@ -292,7 +337,7 @@ describe('playerStore', () => {
     expect(s.time).toBe(0);
     expect(s.playing).toBe(true);
     expect(s.view).toBe('now');
-    expect(selectCurrentTrack(s).id).toBe('t3');
+    expect(selectCurrentTrack(s)?.id).toBe('t3');
   });
 
   it('toggles shuffle, repeat, theme, accent and wave', () => {
@@ -430,7 +475,9 @@ describe('playerStore', () => {
     expect(weird.muted).toBe(false);
     expect(weird.repeat).toBe('all');
     expect(weird.shuffle).toBe(false);
-    expect(weird.idx).toBe(7);
+    /* 空曲库 fallback 下越界下标夹到 0；有曲目时才夹到末位 */
+    expect(weird.idx).toBe(0);
+    expect(sanitizePersisted({ idx: 999 }, seededPlayerState()).idx).toBe(7);
     /* 旧 liked 只留下「曾经为 true 且形状合法」的键给一次性播种；false / 非布尔 / 首尾冒号全丢 */
     expect(weird.legacyLiked).toEqual(['t2', 't99']);
     expect(weird).not.toHaveProperty('liked');
@@ -460,8 +507,8 @@ describe('playerStore', () => {
     const s = mod.usePlayerStore.getState();
     expect(s.theme).toBe('obsidian');
     expect(s.idx).toBe(0);
-    expect(s.order).toEqual(allTrackOrder());
-    expect(s.playing).toBe(true);
+    expect(s.order).toEqual([]);
+    expect(s.playing).toBe(false);
     expect(s.view).toBe('now');
   });
 
@@ -492,7 +539,7 @@ describe('playerStore', () => {
 
   it('does not write localStorage for transient clock updates', () => {
     localStorage.clear();
-    usePlayerStore.setState({ ...createInitialData() });
+      usePlayerStore.setState({ ...seededPlayerState() });
     usePlayerStore.getState().setTheme('abyss');
     const saved = localStorage.getItem(STORAGE_KEY);
     expect(saved).toBeTruthy();
@@ -546,7 +593,7 @@ describe('playerStore', () => {
     expect(s.muted).toBe(true);
     expect(s.repeat).toBe('all');
     expect(s.shuffle).toBe(true);
-    expect(s.idx).toBe(7);
+    expect(s.idx).toBe(0);
     /* 旧存档的 liked 不再进状态：只把点过赞的键（t2 / ghost，false 的 t1 不算）留给一次性播种 */
     expect((s as unknown as Record<string, unknown>).liked).toBeUndefined();
     expect(s.legacyLiked).toEqual(['t2', 'ghost']);
@@ -561,11 +608,11 @@ describe('playerStore', () => {
     expect(rewritten.state.theme).toBe('linen');
     expect(s.photo).toBe(false);
     expect(s.showLyric).toBe(false);
-    /* order/view 不持久化，重置为全部曲目与 now */
-    expect(s.order).toEqual(allTrackOrder());
+    /* order/view 不持久化；初始空曲库下没有队列表，也不自动播放 */
+    expect(s.order).toEqual([]);
     expect(s.view).toBe('now');
     expect(s.time).toBe(0);
-    expect(s.playing).toBe(true);
+    expect(s.playing).toBe(false);
   });
 });
 
@@ -655,5 +702,148 @@ describe('旧存档 liked 的一次性播种槽（收藏退休）', () => {
     usePlayerStore.setState({ ...createInitialData() });
     expect(usePlayerStore.getState().takeLegacyLikedSeeds()).toEqual([]);
     expect(usePlayerStore.getState().legacyLiked).toEqual([]);
+  });
+});
+
+describe('playTracks：整张专辑/合集替换队列', () => {
+  beforeEach(resetStore);
+
+  it('用传入列表替换队列顺序并从第一首开始播，同时递增 epoch/nonce', () => {
+    usePlayerStore.setState({ time: 42, view: 'library' });
+    const before = usePlayerStore.getState();
+    usePlayerStore.getState().playTracks([TRACKS[4], TRACKS[5]], TRACKS[4].id);
+    const s = usePlayerStore.getState();
+    expect(s.order.map((i) => s.tracks[i].id)).toEqual(['t5', 't6']);
+    expect(s.idx).toBe(0);
+    expect(selectCurrentTrack(s)?.id).toBe('t5');
+    expect(s.time).toBe(0);
+    expect(s.playing).toBe(true);
+    expect(s.view).toBe('now');
+    expect(s.trackEpoch).toBe(before.trackEpoch + 1);
+    expect(s.seekNonce).toBe(before.seekNonce + 1);
+  });
+
+  it('startId 选中对应曲目；重复项与空 id 被跳过；真源里没有的曲目并入 tracks', () => {
+    const extra = { ...TRACKS[0], id: 'custom-1', title: '额外曲' };
+    usePlayerStore.getState().playTracks([TRACKS[6], extra, TRACKS[6], { ...TRACKS[0], id: '' }, TRACKS[1]], 'custom-1');
+    const s = usePlayerStore.getState();
+    expect(s.order.map((i) => s.tracks[i].id)).toEqual(['t7', 'custom-1', 't2']);
+    expect(s.idx).toBe(1);
+    expect(selectCurrentTrack(s)?.id).toBe('custom-1');
+    expect(s.tracks[s.tracks.length - 1].title).toBe('额外曲');
+  });
+
+  it('startId 不在列表里则从第一首开始；空列表与非数组是 no-op', () => {
+    const before = usePlayerStore.getState();
+    usePlayerStore.getState().playTracks([]);
+    expect(usePlayerStore.getState().order).toEqual(before.order);
+    expect(usePlayerStore.getState().idx).toBe(before.idx);
+    expect(usePlayerStore.getState().trackEpoch).toBe(before.trackEpoch);
+    usePlayerStore.getState().playTracks(null as unknown as typeof TRACKS);
+    expect(usePlayerStore.getState().trackEpoch).toBe(before.trackEpoch);
+
+    usePlayerStore.getState().playTracks([TRACKS[2], TRACKS[3]], 'not-there');
+    const s = usePlayerStore.getState();
+    expect(s.idx).toBe(0);
+    expect(selectCurrentTrack(s)?.id).toBe('t3');
+  });
+});
+
+describe('hydratePlayback：还原服务端播放状态', () => {
+  beforeEach(resetStore);
+
+  const basePlayback = {
+    shuffle: false,
+    repeat: 'all' as const,
+    playing: true,
+    positionSeconds: 0,
+    volume: 72,
+    muted: false,
+  };
+
+  it('应用随机/循环/播放暂停/进度/音量/静音，进度变化推进 seekNonce', () => {
+    const before = usePlayerStore.getState();
+    usePlayerStore.getState().hydratePlayback({
+      shuffle: true,
+      repeat: 'one',
+      playing: false,
+      positionSeconds: 42.5,
+      volume: 55,
+      muted: true,
+    });
+    const s = usePlayerStore.getState();
+    expect(s.shuffle).toBe(true);
+    expect(s.repeat).toBe('one');
+    expect(s.playing).toBe(false);
+    expect(s.time).toBe(42.5);
+    expect(s.volume).toBe(55);
+    expect(s.muted).toBe(true);
+    expect(s.seekNonce).toBe(before.seekNonce + 1);
+    expect(s.trackEpoch).toBe(before.trackEpoch);
+    expect(s.idx).toBe(before.idx);
+  });
+
+  it('进度按当前曲目时长夹紧（优先 realDur），非有限值与负值归 0', () => {
+    usePlayerStore.setState({ realDur: 100, time: 0 });
+    usePlayerStore.getState().hydratePlayback({ ...basePlayback, positionSeconds: 130 });
+    expect(usePlayerStore.getState().time).toBeCloseTo(99.8, 5);
+
+    usePlayerStore.setState({ realDur: 0, time: 10 });
+    const dur = usePlayerStore.getState().tracks[0]!.dur;
+    usePlayerStore.getState().hydratePlayback({ ...basePlayback, positionSeconds: dur + 50 });
+    expect(usePlayerStore.getState().time).toBeCloseTo(dur - 0.2, 5);
+
+    usePlayerStore.setState({ time: 30 });
+    usePlayerStore.getState().hydratePlayback({ ...basePlayback, positionSeconds: Number.NaN });
+    expect(usePlayerStore.getState().time).toBe(0);
+    usePlayerStore.getState().hydratePlayback({ ...basePlayback, positionSeconds: -5 });
+    expect(usePlayerStore.getState().time).toBe(0);
+  });
+
+  it('applyPosition=false 只应用离散播放状态，不动进度与 seekNonce', () => {
+    usePlayerStore.setState({ time: 50, seekNonce: 7 });
+    usePlayerStore.getState().hydratePlayback(
+      {
+        shuffle: true,
+        repeat: 'off',
+        playing: false,
+        positionSeconds: 0,
+        volume: 12,
+        muted: false,
+      },
+      { applyPosition: false },
+    );
+    const s = usePlayerStore.getState();
+    expect(s.shuffle).toBe(true);
+    expect(s.repeat).toBe('off');
+    expect(s.playing).toBe(false);
+    expect(s.volume).toBe(12);
+    expect(s.muted).toBe(false);
+    expect(s.time).toBe(50);
+    expect(s.seekNonce).toBe(7);
+  });
+
+  it('进度差小于 0.05s 不推进 seekNonce；音量 0 强制静音；非法字段回落当前值', () => {
+    usePlayerStore.setState({ time: 10, seekNonce: 5, repeat: 'off', volume: 40, muted: false });
+    usePlayerStore.getState().hydratePlayback({ ...basePlayback, positionSeconds: 10.02 });
+    expect(usePlayerStore.getState().seekNonce).toBe(5);
+    expect(usePlayerStore.getState().time).toBe(10);
+
+    usePlayerStore.getState().hydratePlayback({ ...basePlayback, volume: 0, muted: false });
+    expect(usePlayerStore.getState().volume).toBe(0);
+    expect(usePlayerStore.getState().muted).toBe(true);
+
+    usePlayerStore.getState().hydratePlayback({ ...basePlayback, volume: 140.4 });
+    expect(usePlayerStore.getState().volume).toBe(100);
+    expect(usePlayerStore.getState().muted).toBe(false);
+
+    usePlayerStore.setState({ repeat: 'one' });
+    usePlayerStore.getState().hydratePlayback({
+      ...basePlayback,
+      repeat: 'bogus' as unknown as 'all',
+      volume: Number.NaN,
+    });
+    expect(usePlayerStore.getState().repeat).toBe('one');
+    expect(usePlayerStore.getState().volume).toBe(100);
   });
 });

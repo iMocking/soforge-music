@@ -1,32 +1,24 @@
 /**
- * 阶段 1 音频资产的读取桥（阶段 2 侧唯一入口）。
+ * 可选的本地音频资产读取桥（默认缺席，播放器与单测都不依赖它）。
  *
- * 契约（由 `npm run gen:audio` 生成，本文件不定义数据、也不做 stub）：
+ * 资产表约定（若将来重新引入本地资产模块）：
  *   src/data/audio.ts  自包含（mp3 + 包络数据都在这一份里）
  *                      export interface TrackAudio { src: string; envelope?: TrackEnvelope | string }
- *                      export const TRACK_AUDIO: Record<string, TrackAudio>   // t1..t8 各一条
+ *                      export const TRACK_AUDIO: Record<string, TrackAudio>
  *                      export function audioOf(id): TrackAudio | undefined
  *                      // TrackEnvelope = { id, dur, fps, peaks, beats, bpm, sections }
- *                      // 契约补充：beats 可能不存在（节奏不明显的曲子不硬标）
  *
- * `TrackAudio.envelope` 三种情况都要吃（阶段 1 说「只可能是内联对象或外部 id」）：
- *  - 内联对象：直接用，这是与 mp3 同批合成的数据，天然对齐；
- *  - 外部 id（字符串）：先查 audio.ts 自带的 ENVELOPES / envelopeOf，再查懒加载的
- *    data/envelopes/index.ts（该目录可能整体缺席，查不到就当查不到）；
- *  - 字段缺席（undefined）：按曲目 id 试一次上面两张表。
- * 都拿不到时返回 undefined，调用方各自回落（makeWave 波形、中性电平），不猜别处的数据。
+ * 读取顺序：
+ *  - TrackAudio.envelope 可为内联对象，或外部 id（先查 audio.ts 自带表，再查可选的
+ *    data/envelopes/index.ts）；
+ *  - 字段缺席时按曲目 id 查表；
+ *  - 都拿不到时返回 undefined，调用方回落到后端音源或中性占位（波形、电平），不猜数据。
  *
- * 这里用 `import.meta.glob(...)` 而不是裸 `import`，原因很实际：资产是本地生成物（未入库），
- * 没跑 `gen:audio` 时静态 import 会让 typecheck / build / test 全部炸掉；glob 匹配不到文件时
- * 只是返回空表，于是播放器自动回落到 rAF 模拟时钟 + makeWave 波形，界面照常可评审。
+ * 这里用 `import.meta.glob(...)` 而不是裸 `import`：本地资产是可选叠加物，静态 import 在
+ * 模块缺席时会让 typecheck / build / test 一起失败；glob 匹配不到文件只是返回空表。
+ * 用懒 glob（不加 `eager`）让模块装载失败只落在 promise 上，catch 后等价于「资产缺席」。
  *
- * 并且刻意用**懒** glob（不加 `eager`）：`data/audio.ts` 内部是 `import t5 from '../assets/audio/t5.mp3'`，
- * mp3 只生成了一半时 eager 会在 vite 的**转换期**抛 "Failed to resolve import"，把整条 import 链
- * （包括与音频无关的单测）一起带崩。动态 import 的失败只落在这个 promise 上，catch 掉就等价于
- * 「资产缺席」，走下面的回落分支；资产到位后通过 `subscribeAudioAssets` 通知调用方补装。
- *
- * 类型在本文件重复声明了一份结构等价的定义（TypeScript 结构化类型 ⇒ 与阶段 1 的
- * TrackEnvelope 可以互换），这样即使生成物缺席也能编译。
+ * 类型在本文件重复声明了一份结构等价的定义，这样即使资产模块缺席也能编译。
  */
 
 export type SectionLabel = 'intro' | 'verse' | 'chorus' | 'bridge' | 'outro';
@@ -58,7 +50,7 @@ export interface TrackAudio {
   envelope?: TrackEnvelope | string;
 }
 
-/** 包络表提供方：audio.ts 与 data/envelopes/index.ts 都按这个形状被查询 */
+/** 包络表提供方：可选 audio.ts 与 data/envelopes/index.ts 都按这个形状被查询 */
 interface EnvelopeSource {
   ENVELOPES?: Record<string, TrackEnvelope> | TrackEnvelope[];
   envelopeOf?: (id: string) => TrackEnvelope | undefined;
@@ -77,7 +69,7 @@ let audioMod: AudioModule = EMPTY_AUDIO;
 let envelopeMod: EnvelopeSource = EMPTY_ENVELOPES;
 
 const audioLoaders = Object.values(import.meta.glob<AudioModule>('../data/audio.ts'));
-/* 可选来源：阶段 1 把包络内联进 audio.ts 时这里就是空数组，不报错也不发请求 */
+/* 可选来源：没有独立包络目录时为空数组，不报错也不发请求 */
 const envelopeLoaders = Object.values(import.meta.glob<EnvelopeSource>('../data/envelopes/index.ts'));
 
 const listeners = new Set<() => void>();
@@ -106,7 +98,7 @@ async function doBoot(): Promise<void> {
     try {
       envelopeMod = (await envLoader()) ?? EMPTY_ENVELOPES;
     } catch {
-      /* 该目录可能整体不存在或生成到一半：只是少一个可选的包络来源，不算错 */
+      /* 该目录可能整体不存在：只是少一个可选的包络来源，不算错 */
       envelopeMod = EMPTY_ENVELOPES;
     }
   }
@@ -115,7 +107,7 @@ async function doBoot(): Promise<void> {
     try {
       audioMod = (await loader()) ?? EMPTY_AUDIO;
     } catch (err) {
-      /* 资产没生成齐（mp3 缺文件）：等价于「无资产」，播放器留在回落态 */
+      /* 本地资产模块装载失败：等价于「无资产」，播放器留在回落态 */
       audioMod = EMPTY_AUDIO;
       warnOnce(err);
     }
@@ -129,7 +121,7 @@ function warnOnce(err: unknown): void {
   if (warned) return;
   warned = true;
   try {
-    console.info('[soforge] 未找到可用的音频资产（跑一次 npm run gen:audio），播放器回落到模拟时钟与合成波形：', err);
+    console.info('[soforge] 本地音频资产模块不可用，播放器回落到音源流 / 模拟时钟：', err);
   } catch {
     /* 无 console 环境忽略 */
   }
@@ -164,15 +156,15 @@ export function subscribeAudioAssets(cb: () => void): () => void {
 /** 模块被 import 即预取，别等到第一个 effect 才开始加载 */
 void loadAudioAssets();
 
-/** 该构建里是否存在任何真实音频资产（缺资产 → 播放器回落到模拟时钟） */
+/** 该构建里是否存在任何本地音频资产（缺资产 → 播放器走远端流或模拟时钟） */
 export function audioAssetsAvailable(): boolean {
   return Object.keys(audioMod.TRACK_AUDIO ?? {}).length > 0 || typeof audioMod.audioOf === 'function';
 }
 
 /**
  * 某条曲目的音源就绪回调：src 现在就已知则同步回调，否则等懒加载完成后回调一次。
- * 时钟靠它把「换曲」和「资产到位」两件事解耦——`data/audio.ts` 只 import 生成物自己那批
- * mp3/包络，装载失败（mp3 没生成齐）就是不回调，绝不会牵连调用方。
+ * 时钟靠它把「换曲」和「资产到位」两件事解耦——可选资产模块缺席或装载失败时不回调，
+ * 绝不会牵连调用方。
  * 返回退订函数（重复触发只会有一次，退订后不再回调）。
  */
 export function onTrackAudioReady(
@@ -224,7 +216,7 @@ function lookupEnvelope(src: EnvelopeSource, key: string): TrackEnvelope | undef
       if (hit) return hit;
     }
   } catch {
-    /* 生成物内部抛错也只当作查不到 */
+    /* 可选模块内部抛错也只当作查不到 */
   }
   const raw = src.ENVELOPES;
   if (!raw) return undefined;
@@ -236,10 +228,10 @@ function lookupEnvelope(src: EnvelopeSource, key: string): TrackEnvelope | undef
 }
 
 /**
- * 曲目的包络。TrackAudio.envelope 支持内联对象与外部 id 两种写法（阶段 1 契约）：
+ * 曲目的包络。TrackAudio.envelope 支持内联对象与外部 id 两种写法：
  *  - 内联对象：直接用它，并且只信它——哪怕 peaks 非法也不再回头查表，否则「给了却不可用」
  *    会被误判成「查到了另一条」，波形/动画吃错数据比回落更难查。
- *  - 外部 id：只按这个 key 查表（audio.ts 自带的表优先，其次可选的 data/envelopes 侧表）。
+ *  - 外部 id：只按这个 key 查表（可选 audio.ts 自带表优先，其次可选侧表）。
  *  - 完全没给 envelope：才按曲目 id 试侧表（早期契约的形状）。
  * 拿不到即返回 undefined，交给调用方回落。
  */
@@ -250,12 +242,12 @@ export function envelopeOf(id: string): TrackEnvelope | undefined {
     const key = typeof ref === 'string' && ref ? ref : id;
     return lookupEnvelope(audioMod, key) ?? lookupEnvelope(envelopeMod, key);
   } catch {
-    /* 极端情况：阶段 1 模块与 music.ts 形成循环依赖时求值为 undefined，回落即可 */
+    /* 极端情况：资产模块异常求值时回落即可 */
     return undefined;
   }
 }
 
-/** 波形竖条/波浪线的采样源：真实包络优先，长度过短视为不可用 */
+/** 波形竖条/波浪线的采样源：本地包络优先，长度过短视为不可用 */
 export function peaksOf(id: string): number[] | undefined {
   const env = envelopeOf(id);
   if (!env) return undefined;

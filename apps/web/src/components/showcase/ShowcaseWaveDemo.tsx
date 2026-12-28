@@ -1,5 +1,5 @@
 import { useMemo, useState, type CSSProperties } from 'react';
-import { buildWaveLinePath, waveLineYAt } from '../../lib/wave';
+import { bandOfIndex, buildWaveLinePath, waveBandVar, waveLineYAt } from '../../lib/wave';
 
 function frac(x: number): number {
   return x - Math.floor(x);
@@ -14,6 +14,9 @@ interface DemoBar {
   height: string;
   wd: number;
   wdl: number;
+  /** 律动绑定，与播放器 .wave__bar 同一套通道：规范板演示的就是这套机制，不该退回总电平 */
+  lv: string;
+  amp: string;
   played: boolean;
 }
 
@@ -21,6 +24,8 @@ const DEMO_BARS: DemoBar[] = AMP.map((a, b) => ({
   height: `${(a * 100).toFixed(0)}%`,
   wd: Math.round(1050 + frac(Math.sin(b * 12.9898) * 43758.5453) * 1500),
   wdl: -Math.round(frac(Math.sin(b * 4.1357) * 24634.6345) * 2600),
+  lv: `var(${waveBandVar(bandOfIndex(b, AMP.length))})`,
+  amp: (0.55 + frac(Math.sin(b * 78.233) * 43758.5453) * 0.45).toFixed(3),
   played: b < 44,
 }));
 
@@ -66,6 +71,8 @@ export function ShowcaseWaveDemo() {
                   height: b.height,
                   '--wd': `${b.wd}ms`,
                   '--wdl': `${b.wdl}ms`,
+                  '--lv': b.lv,
+                  '--lv-amp': b.amp,
                 } as CSSProperties
               }
             />

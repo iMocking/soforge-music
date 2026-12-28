@@ -3,9 +3,15 @@ import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { toReactRouterRoutes } from '../router/adapter';
 import { appRoutes } from '../router/routes';
 import { createInitialData, usePlayerStore } from '../store/playerStore';
+import { seededPlayerState } from './fixtures';
 
-export function resetPlayerStore() {
-  const data = createInitialData();
+/**
+ * 重置播放器 store。
+ * 默认注入 8 首测试夹具（`seed: true`），方便组件/交互用例有稳定曲目；
+ * 需要验证「生产初始态为空曲库」时显式传 `{ seed: false }`。
+ */
+export function resetPlayerStore(opts: { seed?: boolean } = {}) {
+  const data = opts.seed === false ? createInitialData() : seededPlayerState();
   usePlayerStore.setState({ ...data });
 }
 

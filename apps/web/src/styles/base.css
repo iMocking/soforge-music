@@ -7,7 +7,8 @@ html, body { height: 100%; }
 
 /* ---------- 真实电平（--lvl-*） ----------
    由 hooks/useAudioLevels 的单一 rAF 循环每帧写到 <html>，值域 0..1：
-   rms 总能量、low≈20–160Hz、mid≈160–2k、high≈2k–8k、beat 拍点包络（拍点瞬间 1）。
+   rms 总能量、low≈20–160Hz、mid≈160–2k、high≈2k–8k、beat 拍点包络（拍点瞬间 1），
+   b0…b11 是 30Hz–9kHz 的 12 档对数分带频谱（.wave__bar 按位置各吃一档）。
    这里的初值是「安静但在播」的中性态：第一帧之前、以及 motion/fx 关闭被冻结时，
    界面保持可读而不是把均衡器压成一条线。音频本身不受这些变量影响。 */
 :root {
@@ -16,6 +17,18 @@ html, body { height: 100%; }
   --lvl-mid: 0.3;
   --lvl-high: 0.22;
   --lvl-beat: 0;
+  --lvl-b0: 0.44;
+  --lvl-b1: 0.428;
+  --lvl-b2: 0.416;
+  --lvl-b3: 0.404;
+  --lvl-b4: 0.392;
+  --lvl-b5: 0.38;
+  --lvl-b6: 0.368;
+  --lvl-b7: 0.356;
+  --lvl-b8: 0.344;
+  --lvl-b9: 0.332;
+  --lvl-b10: 0.32;
+  --lvl-b11: 0.308;
 }
 
 /* 声音出口：不占版面但留在 DOM 里（#soAudio），验收脚本与控制台都能读到 */

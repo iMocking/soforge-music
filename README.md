@@ -1,6 +1,6 @@
 # SoForge Music · 易创免费音乐
 
-设计稿 `design/` 的 React 全家桶实现：沉浸式 Hi-Res 音乐播放器（`/`）与设计规范总览板（`/showcase`），以 npm workspaces monorepo 组织。
+设计稿 `design/` 的 React 全家桶实现：沉浸式 Hi-Res 音乐播放器（`/`）、邮箱验证码登录页（`/login`）与设计规范总览板（`/showcase`），以 npm workspaces monorepo 组织。
 
 前后端实施进度、上线缺口的逐项评估见 [docs/implementation-status.md](docs/implementation-status.md)（2026-12-28 盘点，含本轮实机探针读数与本 README 的更正项）。
 
@@ -8,13 +8,13 @@
 
 ## 技术栈
 
-- React 19 + React DOM 19 + React Router 7 data router（`createBrowserRouter` + `RouterProvider`）+ Vue Router 风格集中式路由表（`/` 与 `/showcase`）
-- Zustand 5（`persist` 持久化到 `localStorage`：播放器存档 `soforge-music-design-v1`，收藏与歌单另存 `soforge-music-playlists-v1`，两边互不写脏）
+- React 19 + React DOM 19 + React Router 7 data router（`createBrowserRouter` + `RouterProvider`）+ Vue Router 风格集中式路由表（`/`、`/login` 与 `/showcase`）
+- Zustand 5（`persist` 持久化到 `localStorage`：播放器存档 `soforge-music-design-v1`，收藏与歌单另存 `soforge-music-playlists-v1`，登录会话另存 `soforge-music-auth-v1`，三者互不写脏）
 - Vite 7 + TypeScript 5.9
 - ESLint 9（flat config）+ typescript-eslint 8 + eslint-plugin-react-hooks + eslint-plugin-react-refresh
 - Vitest 4 + @testing-library/react 16 + jsdom 26
 
-不引入 UI 组件库，样式沿用设计稿 CSS；声音来自本地合成的免版权 mp3（`npm run gen:audio`，见「真实播放」）。另有 Go 后端（Gin + GORM/PostgreSQL + Redis + RustFS + Casbin + SMTP 验证码登录，入口 `cmd/api`），本机起法见 `docker-compose.yml` 头部；播放器已挂上后端真源（曲库 / 封面 / 歌词 / 收藏，见下节「前端数据对接」），后端缺席或限流时整条链路回落到本地演示集且不阻断播放。旧的中转模块 `RealCatalog` / `useRealCatalog` 已被 `store/audioBind.ts` + `store/useCatalogAudio.ts` 取代并删除。
+不引入 UI 组件库，样式沿用设计稿 CSS；声音来自本地合成的免版权 mp3（`npm run gen:audio`，见「真实播放」）。另有 Go 后端（Gin + GORM/PostgreSQL + Redis + RustFS + Casbin + SMTP 验证码登录，入口 `cmd/api`），本机起法见 `docker-compose.yml` 头部；播放器已挂上后端真源（曲库 / 封面 / 歌词 / 收藏 / 邮箱验证码登录 / 播放队列同步，见下节「前端数据对接」）；后端缺席或限流时曲库链路回落到本地演示集且不阻断播放，登录与队列同步则在界面如实报错并保留本机数据。旧的中转模块 `RealCatalog` / `useRealCatalog` 已被 `store/audioBind.ts` + `store/useCatalogAudio.ts` 取代并删除。
 
 ## monorepo 目录结构
 
@@ -27,7 +27,7 @@
 ├── docs/implementation-status.md  # 前后端完成度与上线缺口的逐项盘点
 ├── docker-compose.yml        # 本机依赖：PG + Redis + RustFS（启动顺序写在文件头部）
 ├── .env.example              # 凭据注入模板：cp 成 .env，cmd/api 自动读（.gitignore 已忽略 .env）
-├── design/                   # 唯一事实来源（未修改）
+├── design/                   # 唯一事实来源（交互与文案，与应用同步演进）
 ├── apps/
 │   └── web/                  # @soforge/web
 │       ├── index.html        # Google Fonts 链接、内联 data SVG favicon、html[data-*] 初始值
@@ -44,23 +44,30 @@
 │       │   │   ├── useRouteMeta.ts   # 用 useMatches 取最深的 meta.title
 │       │   │   ├── index.tsx         # toReactRouterRoutes + createBrowserRouter
 │       │   │   └── router.test.tsx   # 路由表 / 适配器 / 标题与重定向测试
-│       │   ├── pages/        # PlayerPage / ShowcasePage（+ 测试）
-│       │   ├── components/   # TopBar、NowView、LyricsView、QueueView、LibraryView、Dock、
-│       │   │                 # WaveProgress、RangeSlider、SettingsSheet、Stage、Toasts、Icon、Row、
-│       │   │                 # VinylDisc、Cover（远端封面受控渲染：取不到即换色相占位，不留破图）
+│       │   ├── pages/        # PlayerPage / LoginPage / ShowcasePage（+ 测试）
+│       │   ├── components/   # TopBar、AccountControl（账户菜单/登录门禁/退出确认）、LoginGateDialog、
+│       │   │                 # AuthSuccessDialog、LogoutConfirmDialog、OtpInput、NowView、LyricsView、
+│       │   │                 # QueueView、LibraryView、Dock、WaveProgress、RangeSlider、SettingsSheet、Stage、
+│       │   │                 # Toasts、Icon、Row、VinylDisc、Cover（远端封面受控渲染：取不到即换色相占位，不留破图）
 │       │   │   └── showcase/ # TokenTable、ShowcaseWaveDemo
 │       │   ├── store/        # playerStore（Zustand + persist + 防御式水合 + 曲库真源/退避闸门）、
 │       │   │                 # playlistStore（收藏真源 + 常听/收藏/默认三张系统单与用户歌单）、
+│       │   │                 # authStore（登录会话持久化与 /me 复核）、queueSync（本地队列 ↔ 服务端快照）、
+│       │   │                 # libraryStore（后端 /catalog/tracks + /catalog/albums 装载、退避与专辑补取）、
 │       │   │                 # audioBind（真源 → `<audio>` 取流绑定）、useCatalogAudio（远端取流补装）
 │       │   ├── data/         # 曲目/专辑/歌单/歌词、主题与强调色常量；audio.ts + envelopes/（生成物）
 │       │   ├── lib/          # format（mmss/歌词索引）、wave（散列/平滑路径）、contrast（WCAG）、
 │       │   │                 # audioEngine（WebAudio 图单例）、audioAssets（生成物读取缝 + 回落）、
 │       │   │                 # api（同源 /api/v1 客户端 + Retry-After 口径）、trackBridge（上游曲目 → 前端形状）、
-│       │   │                 # coverSrc（封面 URL 可取性判定）、favoritesSync/Gateway/Seed（本地优先 + 登录后同步）
+│       │   │                 # authForm（邮箱/验证码/协议校验）、queueSyncLabel（同步状态文案）、
+│       │   │                 # placeholderNotice（占位入口统一提示）、coverSrc（封面 URL 可取性判定）、
+│       │   │                 # favoritesSync/Gateway/Seed（本地优先 + 登录后同步）、
+│       │   │                 # albumGroups（当前曲库 → 专辑聚合，本地与远端都按「专辑名+歌手」；`buildAlbumCards` 再把后端入库专辑与派生组合成专辑墙）
 │       │   ├── hooks/        # usePlayerClock（真实时钟）、useAudioLevels（电平动画）、usePlayerTheme、
 │       │   │                 # useToasts、useDiscSpin、useLyrics（取词三态：取数中 / 确实没词 / 请求失败）、
-│       │   │                 # failureNotice（失败口径一次性去重：曲库限流 / 取流 MediaError）
-│       │   ├── styles/       # tokens.css / base.css / player.css / showcase.css
+│       │   │                 # useEmailCodeForm（验证码发送/登录状态机）、useCountdown、useModalDialog、
+│       │   │                 # failureNotice（失败口径一次性去重：曲库 / 取流 / 队列同步）
+│       │   ├── styles/       # tokens.css / base.css / player.css / auth.css / showcase.css
 │       │   ├── assets/art/   # 5 张封面（经 Vite import 哈希）
 │       │   ├── assets/audio/ # t1–t8.mp3（npm run gen:audio 生成，免版权）
 │       │   └── test/         # setup.ts（matchMedia / ResizeObserver / rAF 等 polyfill）、utils
@@ -77,15 +84,16 @@
 | 文件 | 职责（对应 Vue Router 概念） |
 | --- | --- |
 | `src/router/types.ts` | `RouteMeta`（`title` 必填、可扩展）、`RouteHandle`、`AppRouteRecord` |
-| `src/router/constants.ts` | `PLAYER_TITLE`、`SHOWCASE_TITLE`、`ROUTE_PATHS`、`ROUTE_NAMES` 等纯常量（不依赖页面，避免循环引用） |
+| `src/router/constants.ts` | `PLAYER_TITLE`、`LOGIN_TITLE`、`SHOWCASE_TITLE`、`ROUTE_PATHS`、`ROUTE_NAMES` 等纯常量（不依赖页面，避免循环引用） |
 | `src/router/routes.tsx` | 唯一路由表 `appRoutes`：根布局 `{ path: '/', name: 'layout', component: App, children: [...] }`，子路由含 `path/name/component/meta.title`，兜底 `{ path: '*', name: 'not-found', redirect: '/' }` |
 | `src/router/adapter.tsx` | 薄适配层 `toReactRouterRoutes()`：把 `name` + `meta` 展开进 `handle`；`path: ''` 叶子转为 `index: true`；有 `children` 递归生成嵌套路由；`redirect` 转为 `<Navigate replace />` |
 | `src/router/useRouteMeta.ts` | 用 `useMatches()` 从最深匹配向上找带 `title` 的 `handle` |
 | `src/router/index.tsx` | `routes = toReactRouterRoutes(appRoutes)`、`router = createBrowserRouter(routes)`（等价 `createRouter({ history: createWebHistory(), routes })`） |
-| `src/App.tsx` | 根布局（等价 `App.vue` 的 `<RouterView/>`）：`<IconSprite />` + `<Outlet />`；用 `useRouteMeta()` + `useEffect` 在 `meta.title` 变化时写入 `document.title` |
+| `src/App.tsx` | 根布局（等价 `App.vue` 的 `<RouterView/>`）：`<IconSprite />` + `<Outlet />`；用 `useRouteMeta()` + `useEffect` 在 `meta.title` 变化时写入 `document.title`；同时负责会话恢复（`hydrateAuth`）、队列同步启停与过期一次性提示 |
 | `src/main.tsx` | `<StrictMode><RouterProvider router={router} /></StrictMode>` |
 
 - **新增页面**：创建页面组件 → 在 `appRoutes` 根布局的 `children` 中追加一条 `{ path, name, component, meta: { title } }`（页面直接静态导入，保持首屏同步渲染）；如为多级页面可继续用 `children` 嵌套，其父记录渲染 `<Outlet />`。导航链接使用 `ROUTE_PATHS`，路由名使用 `ROUTE_NAMES`。
+- **当前路由**：`/`（播放器）、`/login`（邮箱验证码登录页）、`/showcase`（规范板），未知路径重定向 `/`；`/login` 与播放器共用 `playerStore` 的主题/强调色与曲库真源，标题由 `meta.title` 统一写入。
 - **`meta.title` 生效路径**：`meta` 在 `adapter` 中并入 React Router `handle` → 根布局 `useRouteMeta()` 取最深匹配的 `handle.title` → `useEffect` 更新 `document.title`；因此初始进入、路由切换与未知路由重定向后标题都会自动同步，页面组件不再各自设置标题。
 - **`children` / `redirect` 对应关系**：Vue 的嵌套路由与 `<RouterView/>` = React Router 的 `children` + 根布局 `<Outlet />`；Vue 的 `redirect` / `/:pathMatch(.*)*` = 路由记录上的 `redirect` 经适配层生成 `<Navigate to={redirect} replace />`；`path: ''` 子路由 = `index: true` 索引路由。
 - **测试隔离**：`src/test/utils.tsx` 的 `renderApp(initialPath)` 每次用 `createMemoryRouter(toReactRouterRoutes(appRoutes), { initialEntries: [initialPath] })` 直接构造，不依赖浏览器 `router` 单例。
@@ -106,14 +114,15 @@ npm run typecheck    # tsc --noEmit
 npm test             # Vitest 单次运行（非 watch）
 ```
 
-根脚本 `dev/start/build/preview/lint/typecheck/test` 默认委托给 `@soforge/web`；同时也提供显式命名版本 `dev:web / start:web / build:web / preview:web / lint:web / typecheck:web / test:web`，便于后续多应用 workspace 扩展。
+根脚本 `dev/start/build/preview/lint/typecheck/test` 默认委托给 `@soforge/web`；同时也提供显式命名版本 `dev:web / dev:console / start:web / build:web / preview:web / lint:web / typecheck:web / test:web`，便于后续多应用 workspace 扩展。`npm run dev:all` 用 `scripts/dev-all.mjs` 并行启动 `go run ./cmd/api`、`npm run dev:web` 与 `npm run dev:console`（后台 = `apps/console`，真实包名 `soforge-console`）：任一端退出会停掉其余各端（POSIX 杀进程组、Windows `taskkill /T`），避免留下占端口的孤儿进程；两个 Vite 工程都是 `strictPort`，端口被上一轮没清干净的 dev server 占着时那一腿会立刻退出并连带收摊三端。它不代跑 `docker compose up -d`，也不代跑 `-migrate`（首次建表仍需手动执行）。依赖服务未起时 API 仍会启动，仅对应接口回 503。
 
 访问路径（当前端口 9001）：
 
 - `http://localhost:9001/` 播放器页
+- `http://localhost:9001/login` 邮箱验证码登录页
 - `http://localhost:9001/showcase` 设计规范总览板
 
-生产构建为纯静态资源；部署到静态服务器时请为 `/showcase` 配置 SPA 回退到 `index.html`（`vite preview` 已自带回退）。
+生产构建为纯静态资源；部署到静态服务器时请为 `/login`、`/showcase` 配置 SPA 回退到 `index.html`（`vite preview` 已自带回退）。
 
 ## 远程仓库与推送（双仓 `all`）
 
@@ -185,15 +194,28 @@ Go 侧 `App` 只声明 `apiport` / `webport` / `adminport` 三个字段，`mobil
 | POST | `/auth/email-code` | 公开 | `{"email"}` | → `data.{sent:true, expiresInSeconds:300}`；6 位码走 SMTP，SMTP 仍是占位时退回 `LogMailer`，验证码进本机日志（标题里）。重发锁 `auth.resend_lock_seconds`、当日配额 `auth.daily_send_limit`；超频 429，除 `Retry-After` 头还带 `details.retryAfterSeconds`；邮箱格式不合法 400；投递失败 502 |
 | POST | `/auth/login` | 公开 | `{"email","code"}` | → `data.{token,expiresAt,user}`；错误不区分「码错」与「邮箱不存在」（一律 401 `unauthenticated`，尝试次数上限 `auth.max_verify_attempts`）；邮箱格式不合法 400；PG / Redis / SMTP 缺席时 503 |
 | GET | `/sources` | 公开 | — | → `data.{egress, lyrics:[…], providers:[{name,ingestible,attribution}]}`，即启用音源与其条款 |
-| GET | `/search` | 游客起 | `q`（或 `keywords`，必填）、`source`、`limit` | → `data.{query,tracks,providers,cached,fetchMs}`；带 `source` 时只问那一路、返回 `{query,tracks,source}`；Redis 在时按 `search.cache_ttl_seconds` 缓存（`cached` 即命中标志）；单源上游故障 502 |
+| GET | `/search` | 游客起 | `q`（或 `keywords`，必填）、`source`、`limit` | → `data.{query,tracks,providers,cached,fetchMs}`；带 `source` 时只问那一路、返回 `{query,tracks,source}`；**多路合并时 `limit` 是按应答源数放大的每源额度**（早期把合并结果整体夹到 `limit`，`limit=20` 会被第一源吃满，后一路音源整批丢弃）；Redis 在时按 `search.cache_ttl_seconds` 缓存（`cached` 即命中标志）；单源上游故障 502 |
 | GET | `/trending` | 游客起 | `genre`、`limit`（默认 20） | → `data.{tracks,genre}`；Audius 热榜，前端打底数据；audius 未启用回 404；与 `/search` 共用限流桶 |
 | GET | `/tracks/:id/lyrics` | 游客起 | `title`（或 `track`，必填否则 400）、`artist`、`album`、`duration` | → `data.{source,track,artist,album?,syncedLyrics?,plainLyrics?,duration}`；lrclib 未命中与真故障一律 404——前端只需处理「这首没歌词」；本接口不限流 |
 | GET | `/tracks/:id/stream` | 游客起 | `source`（或 `from`，必填） | `X-Stream-Mode` 三种：`vault`（已入库→预签名 302，带 `X-Link-TTL-Seconds`）、`redirect`（直连上游 302，实测只有 `location`，无 TTL 头）、`proxy`（须带上游凭据/Referer，由我们出站转发，可带 `X-Source-Attribution`） |
-| GET | `/me` | listener+ | — | → `data` = 用户行 `{id,email,nickname,role,emailVerified,createdAt,lastLoginAt?}` |
+| GET | `/me` | listener+ | — | → `data.{user,favorites}`：`user` 为用户行 `{id,email,nickname,role,emailVerified,createdAt,lastLoginAt?}`，`favorites` 为收藏计数 |
 | GET | `/stats` | listener+ | — | → `data.{counts,providers,egress}` |
 | GET | `/library/favorites` | listener+ | `limit`（默认 50，超 200 夹到 200） | → `data.{tracks:[落库行],total,limit}` |
-| POST | `/library/favorites` | listener+ | Track JSON，`source` + `id` 必填 | 成功 **201**，`data` 是落库行。前端只有「源 + 上游 ID」，落库先 upsert 才拿到本地 ID |
+| POST | `/library/favorites` | listener+ | Track JSON，`source` + `id` 必填 | 成功 **201**，`data` 是落库行。前端只有「源 + 上游 ID」，落库先 upsert 才拿到本地 ID；**(source, external_id) 撞行时按「空值不覆盖」合并元数据**——多数音源只给部分字段（Audius 根本不给 `album`），整行覆写会把之前入库的专辑名/封面抹掉，`/catalog/albums` 的 `album <> ''` 随之丢掉这些曲目 |
 | DELETE | `/library/favorites/:trackId` | listener+ | 本地数字 ID，不是上游 ID | → `data.{removed:<trackId>}`；非数字 400 |
+| GET | `/catalog/tracks` | 游客起 | `q`、`album`、`artist`、`limit`（默认 50，超 200 夹到 200）、`offset` | → `data.{tracks:[落库行],total,limit,offset}`，按本地 `id` 升序；`q` 对曲名/歌手/专辑做大小写不敏感包含匹配，`album`/`artist` 精确过滤 |
+| GET | `/catalog/albums` | 游客起 | 同上 | → `data.{albums:[{name,artist,trackCount,artworkUrl?}],total,limit,offset}`，按 `(专辑名, 歌手)` 聚合、排除空专辑名 |
+| GET | `/library/playlists` | listener+ | `limit`（默认 50，超 200 夹到 200） | → `data.{playlists:[摘要],total,limit}`；摘要含 `id,name,description,trackCount,createdAt,updatedAt`，按创建时间倒序 |
+| POST | `/library/playlists` | listener+ | `{"name","description"?}` | 歌单名 1–40 字、简介 ≤ 200 字（按 rune）；每人上限 200 张。成功 **201**，`data` = 摘要 |
+| GET | `/library/playlists/:id` | listener+ | — | → `data.{playlist:摘要,tracks:[落库行]}`，曲目按加入顺序（`position ASC, id ASC`）；他人的歌单与不存在一律 404 |
+| PATCH | `/library/playlists/:id` | listener+ | `{"name"?,"description"?}`，至少一个 | → `data` = 更新后摘要；歌单名不能清空，简介可清空 |
+| DELETE | `/library/playlists/:id` | listener+ | — | → `data.{deleted}`，同时删关联行 |
+| POST | `/library/playlists/:id/tracks` | listener+ | `{"trackIds"?:[数字]｜"tracks"?:[Track JSON]}`，至少一项非空 | 上游曲目先 upsert 落库；重复项跳过；单张最多 2000 首（超限整批回滚）。成功 **201**，`data.{playlistId,added,total}` |
+| PUT | `/library/playlists/:id/tracks` | listener+ | `{"trackIds"?:[数字]｜"tracks"?:[Track JSON]}`，二选一（不能同时传，也不能都缺） | 整体替换歌单曲目并按其顺序展示，空数组表示清空；`tracks` 先 upsert 落库、不可重复；单张最多 2000 首，未知本地 ID 404。→ `data.{playlistId,playlist,total}`，`playlist` 为最新摘要 |
+| DELETE | `/library/playlists/:id/tracks/:trackId` | listener+ | 本地数字曲目 ID | → `data.{removed,playlistId}`；曲目不在歌单里 404 |
+| GET | `/library/queue` | listener+ | — | → `data.{queue:{trackCount,currentTrackId,updatedAt,shuffle,repeat,playing,positionSeconds,volume,muted},tracks:[落库行]}`；曲目按 `position ASC, id ASC`；未保存过时 `trackCount:0`、`currentTrackId:null`、`updatedAt:null`、`tracks:[]`、播放状态为默认值（`shuffle:false`、`repeat:"all"`、`playing:true`、`positionSeconds:0`、`volume:72`、`muted:false`）；游客 401 |
+| PUT | `/library/queue` | listener+ | `{"tracks":[上游曲目],"currentIndex"?:数字｜null}` 或 `{"trackIds":[本地数字],"currentTrackId"?:数字｜null}`，另可带可选播放状态字段 | 整体替换队列：`tracks` 先按 `source+id` upsert 再按数组顺序入队（`currentIndex` 指向本次提交的数组下标），`trackIds` 按本地主键排列；空数组表示清空。最多 2000 首、不可重复；`currentTrackId` 必须属于队列；`currentIndex` 越界/非整数或两种入参混用 400（省略或 `null` 表示无当前曲目）。可选播放状态：`shuffle`(布尔)、`repeat`(`all`/`one`/`off`)、`playing`(布尔)、`positionSeconds`(0..86400 秒，取整到毫秒)、`volume`(0..100 整数)、`muted`(布尔)；省略的字段保留既有快照值（首次保存用 GET 所述默认值），当前曲目变化且未传 `positionSeconds` 时进度归 0，`volume:0` 强制 `muted:true`；非法播放字段 400 且不写库。→ 同 GET 响应形；未知曲目 404 |
+| DELETE | `/library/queue` | listener+ | — | 清空队列并清掉当前曲目（保留空快照与 `updatedAt`，`positionSeconds` 归 0、`playing` 置 false，随机/循环/音量/静音偏好保留）→ `data.{cleared:true,removed}`；无快照或重复清空 `removed:0` |
 | POST | `/admin/ingest` | admin | Track JSON | 转存到 RustFS 并登记，需 PG + RustFS 均在线；音源还得 `ingestible: true` |
 | GET | `/admin/tracks` | admin | `limit`（默认 50） | → `data.{tracks,total}`，已入库曲目 |
 | POST | `/admin/users/:userId/role` | admin | `{"role":"listener"｜"admin"}` | 引导管理员用 `auth.admin_emails`（或 `SOFORGE_ADMIN_EMAILS`），否则第一个 admin 永远进不去 |
@@ -216,7 +238,11 @@ Go 侧 `App` 只声明 `apiport` / `webport` / `adminport` 三个字段，`mobil
 - **封面**：远端 `artwork` 指向第三方内容节点，节点故障是常态而非边缘情况（实测出现过 `net::ERR_CONNECTION_REFUSED`）。所有封面槽位（列表行 / 迷你条 / 黑胶中心 / 歌词页）统一走 `components/Cover.tsx`：取不到就把 `<img>` **撤出 DOM**，换成按 `hueOf(seed)` 染色的脱流占位层——不是 `display:none`、也不是 `onerror` 手工删节点。同曲目成功/失败/刷新前后同色，布局不塌。
 - **品质口径**：`/search`、`/trending` 对 Audius 不返回 `bitrateKbps` / `album`，`lossless` 恒为 `false`，所以远端曲目只报「有损 · 采样率未标明」，绝不亮 Hi-Res / FLAC / 24bit（桥接层把 `spec.bits` 钉成保守的 16）。
 - **歌词**：`hooks/useLyrics.ts` 按 `title/artist/album/duration` 打 `/tracks/:id/lyrics`，命中喂 LRC 解析，`404 not_found` 与「请求失败」是两种界面文案（失败绝不被写成「这首没歌词」），限流按 `Retry-After` 退避并提供重试。注意 Go 的 `lyrics` 把「上游未命中」与「真故障」一并回 404（`internal/server/handlers_music.go`），所以后端在位时前端能区分的是离线 / 代理失败，而不是 lrclib 自身的故障。
-- **收藏与歌单**：真源是 `store/playlistStore.ts`（独立存档 `soforge-music-playlists-v1`），播放器存档里的 `liked` 字段已退休，旧存档的 `liked` 在首次合并时一次性播种进来。常听 / 收藏 / 默认三张系统单是从状态派生的，只有用户自建歌单落盘。游客期全本地；登录就绪后 `lib/favoritesGateway.ts` + `lib/favoritesSync.ts` 按「本地优先、后台对齐」同步（游客期一次 API 都不打：`/library/favorites` 对未登录是 401）。
+- **收藏与歌单**：真源是 `store/playlistStore.ts`（独立存档 `soforge-music-playlists-v1`），播放器存档里的 `liked` 字段已退休，旧存档的 `liked` 在首次合并时一次性播种进来。常听 / 收藏 / 默认三张系统单是从状态派生的，只有用户自建歌单落盘。游客期全本地；登录就绪后 `lib/favoritesGateway.ts` + `lib/favoritesSync.ts` 按「本地优先、后台对齐」同步（游客期一次 API 都不打：`/library/favorites` 对未登录是 401）；自建歌单的本地管理与登录后同步见下条。
+- **音乐库列表、专辑与单曲动作**：音乐库「全部曲目」区渲染 `mergeLibraryTracks(catalog, libraryTracks)`——`store/libraryStore.ts` 在挂载时装载后端入库目录（`GET /catalog/tracks` + `GET /catalog/albums`，`limit=200` 即后端 `maxPageLimit`），与 `playerStore.tracks` 的实时批次（`/trending`）按远端键 `source:id` 去重合并：入库镜像在前、实时批次只补没见过的键，`#catalogCount` 报合并后的首数；入库目录超出当前页时另起一行「入库目录共 {total} 首 · 当前列出最近 {N} 首」。专辑卡由 `lib/albumGroups.ts` 的 `buildAlbumCards(catalogAlbums, songs)` 合成——`/catalog/albums` 登记的 `(专辑名, 歌手)` 聚合排在前面（带后端 `trackCount` 与封面），当前曲库能解析到曲目的那几张复用派生组并标 `both`，解析不到的纯入库卡在点击时经 `useLibraryStore.albumTracks(album, artist)` 回 `GET /catalog/tracks?album=&artist=` 补取整张再交给 `playTracks()`（按专辑身份缓存、同键在飞去重，失败不写缓存）。**没有真专辑名的曲目不进专辑列表**：设计稿里没有「未知专辑」这张卡，后端 `ListCatalogAlbums` 也用 `album <> ''` 排掉同一形态，两侧口径必须一致；桥接层的兜底值只服务单曲展示。专辑卡与 hero「播放专辑」、歌单卡统一走 `playTracks()`：把该合集**全部**曲目替换进播放队列，从第一首（或 `startId`）开始播。**入库目录独有的键不在 `/trending` 真源里，`playTrackById` 会静默不动作**，所以行内播放 / 收藏（与正在播放心形同一 `toggleTrackFavorite` 入口）/ 加入队列末尾 / 加入歌单四枚动作一律先查合并表的 `id -> Track` 索引，再用对象入口 `playTrack` / `queueTrack` 把曲目并进真源。两条腿各自计成败：一条失败不清空另一条读数（见「界面收敛」）。`/library/playlists*` 由 `store/playlistSync.ts` 在登录后消费（见下条）；`getQueue()` / `saveQueue()` / `clearQueue()` 由 `store/queueSync.ts` 消费队列读写（`DELETE` 未被界面调用）。
+- **歌单管理与同步**：自建歌单卡片右上角新增管理圆钮（`.card__manage`，`aria-label="管理歌单"`），音乐库「全部曲目」与「收藏曲目」行新增「加入歌单」图标钮（`AddToPlaylistDialog`）：可点选已有歌单或新建并加入，重复只提示不重复添加、满 2000 首如实提示。`PlaylistManageDialog` 支持改名、播放全部 / 按行播放、上移下移、移出、清空与删除二次确认；当前曲库解析不到的 key 保留为「不在当前曲库 / 同步时仍会保留」行。登录后 `App` 启停 `store/playlistSync.ts`：启动 `GET /library/playlists?limit=200` 并逐个 `GET /library/playlists/:id` 合并（服务端优先、按 `remoteOwnerId` 做账号隔离、删除墓碑生效）；本地变化防抖 350ms 推送——未绑定歌单 `POST /library/playlists` 建单、改名 `PATCH /library/playlists/:id`、曲目用 `PUT /library/playlists/:id/tracks` 的 `tracks` 路径整表替换（只上传 `source:id` 形制的远端 key，本地演示 key 留本机不上传；缺元数据时给出合法兜底形状），删除带远端绑定的歌单登记墓碑并在同步时 `DELETE /library/playlists/:id`。失败按 429（`Retry-After` 限流）、离线、其他错误分类，15 秒自动重试，失败提示走 `failureNotice` 的 `playlist:<kind>` 去重；音乐库「我的歌单」区状态条（`.pl-sync`，`role=status`，对应设计稿 `#plSync`）显示拉取中 / 保存中 / 已同步 / 离线 / 限流 / 失败与重试按钮，401/403 停同步并保留本机歌单。
+- **登录与会话**：`/login` 与播放器顶栏账户入口（`AccountControl` / `LoginGateDialog`）共用 `hooks/useEmailCodeForm`，走真实 `POST /auth/email-code` 与 `POST /auth/login`：发送后 60 秒重发锁（429 按 `Retry-After` 启动倒计时），校验邮箱/6 位验证码/协议，失败按字段错误 + banner + toast 呈现；登录成功写 `store/authStore`（`soforge-music-auth-v1` 只存打码账号摘要，token 单独在 `soforge.token`）并触发收藏对齐与队列同步。带票挂载先乐观恢复、后台 `GET /me` 复核；401/403 由 `expireSession('expired')` 结束会话并弹一次性过期提示（游客撞 401 不写 `lastEnded`、不误报）。退出只清本机会话（后端无注销端点），本机队列/收藏/偏好保留。
+- **播放队列**：队列状态与顺序存于 `playerStore`（`tracks` / `order` / `idx`），拖动排序与行首抓手的 `↑` / `↓` 键统一走 `reorderQueue(from, to)`——只重排 `order` 并让 `idx` 跟随当前曲目，当前曲目身份、播放进度、`trackEpoch` 与 `seekNonce` 都不变。登录后 `App` 启停 `store/queueSync.ts`：启动拉取 `GET /library/queue`（服务端有快照时服务端优先还原队列、当前曲目与随机/循环/播放暂停/进度/音量/静音，进度按当前曲目时长夹紧；服务端为空但已有快照时应用播放偏好且不覆盖本机演示曲目进度；服务端无快照时不拿默认值覆盖本机偏好，本地有远端曲目则上传本机队列并用 `pinQueue` 防 `/trending` 刷新重排，仅本地演示队列且本机播放状态非默认时上传空队列快照保存偏好），之后队列成员/顺序/当前曲目或随机/循环/播放暂停/音量/静音变化都防抖 350ms 用 `PUT /library/queue` 的 `tracks` + `currentIndex` + 播放状态字段整体替换；显式 seek 立即排一次防抖同步进度，持续播放时每 5 秒静默补传一次进度（差异不足 1 秒不传、不改状态条相位，失败仍走统一失败流程）；只有带 `source+id` 远端身份的曲目会同步，本地演示曲目留在本机且不会让同步失败。失败按 429（`Retry-After` 限流）、离线、其他错误区分并 15 秒自动重试；`QueueView` 状态条显示拉取中/保存中/已同步/离线/限流/失败与重试按钮，提示走 `failureNotice` 的 `queue:<kind>` 去重；401/403 停同步并保留本机队列，清空队列走 PUT 本地剩余项而非 `DELETE /library/queue`。
 
 ## 设计迁移说明
 
@@ -241,19 +267,37 @@ Go 侧 `App` 只声明 `apiport` / `webport` / `adminport` 三个字段，`mobil
   - 可读性由 `contrast.test.ts` 量化锁定：直接从 `tokens.css` 读回出厂值，把海报压暗层按各区等效 alpha 合成到「纯白封面」与「纯黑封面」两端最坏情形，实测六主题在两个文本区的 `--text` / `--poster-text-2` / `--poster-text-3` 均 ≥ 4.5:1；另锁定门控本身（默认 `display: none`、`allow-discrete` + `@starting-style`、歌词中带只在 `data-view="lyrics"`、`--poster-veil-op ≤ .6`）与「渐变停靠点必须引用令牌」，防止以后又散落魔法数。真实浏览器侧另用截图取样复核（1440 obsidian 海报态：`#npTitle` 5.83、`#npArtist` 5.42、`#bitDepth` 10.05、`#tCur` 7.13、`.brand__name` 7.17、`.segmented__btn[aria-selected]` 10.75、`.chip--lossless` 6.96、`#btnPlay` 4.95、全屏歌词当前行 6.49、下一行 5.77，均高于同场景氛围态）。
 - 进入 `/showcase` 时复位 `html` 上的播放器偏好轴（`data-fx=on`、`data-motion=on`、`data-density=normal`、`data-wave=bars`、`data-poster=off`，删除 `data-view`），并显式写回 `--art-blur: AMBIENT_BLUR_PX`（64，具名常量）——只删内联会落回出厂 `--art-blur: 8px`，规范板就会带上海报观感；规范板演示的仍是设计稿 `design/README.md` 第 3 行的「满版虚化封面背景」。规范板主题/强调色为本地状态（默认 `obsidian` / `moonlight`）；返回播放器时由播放器页重新应用持久化偏好。
 - 规范板对比度表使用离屏探针 span（每次新建）读取当前 `html[data-theme]` / `html[data-accent]` 的 computed style 并用 WCAG 相对亮度公式实时计算，主题/强调色切换后重算。
+- **频谱律动落码（`design/scripts/viz.js` + `design/styles/viz.css` → `apps/web`）**：算法内核在 `lib/spectrumViz.ts`（搬的是分带之后的五段：AGC / 平滑 / 取色 / 画法 / 降级），宿主是 `components/SpectrumCanvas.tsx`，挂载层副本在 `styles/viz.css`，画布是 `WaveProgress` 里 `.wave__bars` 的兄弟。常量（`absW .82` / `onsetGate 1.2` / `shapeMix 1.0` / `pulseMix .25` / `slowMs 20` / `maxDpr 2`）照 `design/README.md`「频谱可视化」那批配对 A/B 读数抄写，不在落码侧重调。四处有意偏离：
+  - **只有一个挂载位**：只落 ★ 默认的 `now`，`dock` / `stage` 两个实验对照位不搬，因此设计稿的 `html[data-viz]` 轴、`?viz=` 直达与 `v` 键开关在这里不存在；接管与否只剩 `html[data-viz-live]` 一根轴，且落码侧**每次都显式写** `0` / `1`（设计稿只在值变化时写，未接管前属性缺席）——这样 `<html>` 上永远读得到「现在是画布还是静态柱」。进入 `/showcase` 的偏好轴复位一并把它写回 `0`（`ShowcasePage.tsx`）。
+  - **谱的来源换成引擎真图**：设计稿吃离线 `.spec.bin` 回放或 `synth` 演示谱形；这里只接 `audioEngine.readSpectrum()`（同一个 `<audio>` 的 `createMediaElementSource` 只能调一次，另建一张图等于把声音接走），并复用 `audioEngine` 已有的 12 档对数分带 + `(f/1k)^0.25` 斜率补偿，内核不再实现第二套分带。读不到真谱（没接音频图 / 被策略拦住 / 降级到停画）就把这一行**交还 CSS 静态柱**，行为等于设计稿兜底矩阵里 `viz=off` 那一格——本仓不给一条与音频无关的节奏。
+  - **不新建动画循环**：设计稿 viz 自带一条 rAF；这里订阅 `hooks/useAudioLevels`（全应用唯一那条）的 `subscribeLevels` 接缝，逐帧只写 canvas、不 `setState`、不触发重渲染。冻结态那条循环只通知一帧，故另挂一条 store 订阅补 seek / 换曲 / 关炫彩这些「没有新帧也得重画」的唤醒，两者共用同一个 `tick()`；冻结态的静帧去重键带上皮肤、位图尺寸、曲目 id 与播放头那一档。量的是父级 `.wave` 而不是画布自己——没接管时画布是 `display:none`，`getBoundingClientRect()` 恒为 0，用它定尺寸永远起不来。
+  - **暂停回落有真源**：设计稿用合成包络顶住静止形制；这里把 `track.wave`（逐条 0..1 的振幅包络）当静止柱高，与 CSS 静态柱同源，于是暂停/冻结时这一行仍是「这首歌的波形」而不是一条平地；没有包络就不接管（交还静态柱）。条数走 `lib/wave.ts` 的 `barCountForWidth`（`max(56, min(190, round(w/6.4)))`，与那排柱子同一个式子；设计稿机身那档 `6.2 / 44 / 120` 在这里没有对应物——落码只有一张响应式页面）。柱色由 `buildPalette()` 现读 CSS 令牌（canvas 不吃 `var()`），只在 `skinKey()` 变化时重解析。
+- **进度条职责从音浪行迁到「进度线」（`design/` 与 `apps/web` 同批改）**：用户指出歌词预览下方、音浪行之上那条线（`.np__right-foot` 的 `border-top`）此前**没有任何功能**，于是 seek 的命中区、滑杆身份与时间气泡一起搬到这一位，音浪那一行只留律动与已播 / 未播底色。两侧共用形制：新元素复用 `base.css` 既有的 `.slider` 基元（`--p` 同时驱动 `.slider__fill` 与 `.slider__knob`），样式只在 `player.css` 里把轨道压成 1px 的 `var(--line)`、滑块缩到 9px、悬停 / 聚焦才加粗到 3px——不悬停时它读起来仍是原来那条分隔线，且因为 18px 的盒高居中生长，加粗不推动上下内容。设计稿侧 `#seekLine` + `bindSeek` / `syncSeek`，Web 侧 `components/SeekLine.tsx` 挂在 `NowView` 的歌词预览与 `.np__right-foot` 之间；`#wave` / `WaveProgress` 的 `role="slider"`、`tabindex`、`aria-valu*`、指针与按键处理、`#waveTip` 一并摘掉。保留 `role="slider"` 是必要的：播放器页的全局快捷键在焦点位于任意 `[role=slider]` 时把方向键让给该滑杆（见「键盘冲突修正」），换身份等于换回「方向键切歌」。竖向代价（内置浏览器 1707×1035，把 `#seekLine` 临时 `display: none` 做 A/B）：传输行与音浪行一位都不动（两态 `foot.top` 732 / `wave.top` 804.8 全等），让出这一截的是歌词预览列 `#lyPreview` 406.9 → 368.9px（−38px ＝ 18px 盒高 + 上方 20px 间隙）；线在 18px 盒里居中、上下各留 20px 间隙，不再像旧那条 `border-top` 一样贴住传输行上沿。三项有意偏离：
+  - **手机端不改**：机身页没有这一位，`design/mobile.html` 的 `#mWave` 仍是整行 `role="slider"`，`mobile.css` 的 `.mwave` 保留 `cursor` / `touch-action`；`design/styles/player.css` 的气泡规则因此写成 `.wave__hover-tip, .slider--seek .slider__tip` 两条选择器共用，而 `apps/web` 没有机身那一行，副本只留后一条。
+  - **气泡在键盘步进时读播放头**：指针不在轨道上（用键盘走）时气泡必须跟着播放头，否则它会停在上一次鼠标指着的位置撒谎。设计稿用 `document.activeElement === line` 判，Web 侧是声明式的 `hoverQ ?? ratio`（`onPointerLeave` 把 `hoverQ` 清回 null）。
+  - **`--p` 取两位小数**：填充宽度与滑块位置吃同一个串，两位足够稳且不会每帧写一个新值。命中比例按**轨道自身**的盒换算（进度线不带内边距，不像音浪行要扣容器内缩），量不到宽度时落 0 而不是猜一个位置。
 
 ## 对旧设计稿脚本的有意修正
 
 - **队列移除/清空已真实实现**：旧 `app.js` 只弹演示 toast。现支持逐条移除（移除当前曲目时切到同位置下一首，无则上一首并从头开始、保留播放/暂停状态；移除当前之前曲目时 `idx` 前移；仅剩 1 首时提示「队列至少保留一首曲目」）、清空保留当前曲目为唯一项（不中断播放，提示「已清空队列 · 保留当前播放」）、队列计数与总时长按实际 `order` 重算；`playTrackById` 若曲目不在队列则追加；按音质排序保持当前曲目置顶并重映射 `idx`。
+- **播放队列拖动排序与当前播放标识**：旧设计稿队列只能靠排序控件重排；现桌面端与移动端队列行首新增抓手（`.row__grip`），整行支持 HTML5 拖放、抓手按钮支持 `↑` / `↓` 键调位（越界不动；调位后提示「已调整播放顺序 · 第 N 位」并把焦点留在原抓手的新位置）；当前播放行同时标 `aria-current="true"` 与 `.is-playing`。桌面端 `renderQueue()` 原先误用整库曲目求和，现按真实 `state.order` 统计数量与总时长。Web 端以 `playerStore.reorderQueue(from, to)` 对齐同一语义。
 - **键盘冲突修正**：忽略输入框/textarea/select/contenteditable 与 Ctrl/Meta/Alt 组合；焦点在任意 `[role=slider]`（进度/音量/虚化）时方向键归该滑杆；焦点在 `role=tab` 上左右只切 tab；原生 button/a 与自定义 `role=button` 行上的 Space/Enter 走控件原生/本地激活，不被全局 Space 抢走；滑杆上 Space 仍可播放/暂停。
 - **静音/音量状态一致**：静音时滑杆显示 0、图标变 `mute`、`aria-label` 变「取消静音」；取消静音恢复此前音量（此前为 0 恢复 72）；拖到 0 视为静音、>0 取消静音；`muted` 持久化，重载后图标/滑杆一致；快捷键 `-`/`=` 仍按设计稿步进；rAF 时钟更新不触发无意义的 `localStorage` 写入（持久化切片未变化时跳过落盘）。
 - **波浪线模式 seek 修复**：旧稿命中与气泡坐标一直读取隐藏的 `.wave__bars`，在 `.wave__line` 形态下 rect 宽度为 0 导致永远跳末尾；现按当前可见轨道（bars 或 svg line）的 rect 计算，缺失时回退到 `.wave` 内容盒，两种形态点击/拖拽/键盘均正确。宽度度量为 `.wave` 容器内容宽度（`ResizeObserver` + 窗口 resize），不依赖隐藏元素。
 - **单曲循环 + 随机语义修正**：曲尾自动切歌时 `repeat === 'one'` 优先重播当前，不再被 `shuffle` 随机到其它曲目；手动下一首仍前进/末尾回第一首。
 - **收藏列表行可播放**：旧稿收藏行 `role=button` 却无点击逻辑；现支持点击与 Enter/Space 播放并回到「正在播放」，且不显示队列移除按钮。
+- **专辑 / 歌单 / hero 整张入队**：旧稿 hero `#btnPlayAlbum` 只播单曲或回退 `catalog[0]`；现桌面与移动端的 hero、专辑卡、歌单卡都把该合集**全部曲目**替换进队列再播（`playTracks()` / 设计稿 `playList`），并提示「播放全部 · {合集名}（N 首）」。在线曲库里找不到《万妖图录》时，hero 如实提示并回落到当前曲库第一首。
+- **音乐库「全部曲目」区**：`design/index.html` 的`最近播放`下方新增 `#sectCatalog` 区（`#catalogList` 渲染全量曲目、`#catalogCount` 计数），`全部 ›` 改为锚点到该区——不再弹「全部曲目页为设计稿占位内容」。
+- **单曲加入队列与收藏口径（桌面行向移动端对齐）**：旧桌面 `rowAction('queue')` 会把已在队列里的曲目挪到末尾，现与移动端 `enqueueTrack` 一致：已在队列时只提示「已在队列第 N 位」且不重排；收藏/取消收藏的提示文案与移动端一致（「已收藏 {歌名}」/「已取消收藏」）。
 - **规范板遮挡修复**：补 `.board` 层级，避免固定定位的 `.stage` 盖住内容。
 - **歌词滚动/预览居中**：当前行变化、seek、切歌、切歌词模式、进入歌词页均触发滚动；预览列在切换歌词开关、窗口尺寸变化后重新居中。
 - 其它小修：样式细节（`aria-label`、图标/激活态同步）、toast 卸载时清理定时器、占位链接阻止默认并给提示、收藏/播放等状态播报写入 `aria-live`。
 - **视图 tab 可访问名**：≤720 断点 `.segmented__btn span` 被隐藏后，四个视图 tab（正在播放/歌词/队列/音乐库）失去可访问名称（读屏与 `getByRole('tab', {name})` 均无法命中）；现为 tab 按钮补 `aria-label`，图标态与文字态都可命名（`TopBar.tsx`）。
+- **登录表单接真实验证码链路**：设计稿 `auth.js` 是本地模拟且含固定拒绝样本 `000000`；Web 端 `/login` 与播放器登录门禁共用 `useEmailCodeForm`，真实调用 `POST /auth/email-code` 与 `POST /auth/login`。发送失败写邮箱错误并 toast；429 按 `Retry-After` 启动重发倒计时；登录 401 输出设计稿拒绝态（字段错误 + toast），登录页另显示整页错误 banner，门禁按设计稿不显示 banner（非 401 失败才补 `#gate-err`）；提交前三项校验、聚焦首个无效控件并提示待处理项数。登录页成功对话框只在根层条件挂载，避免被 `.auth` 的 `z-index: 1` 层叠上下文压住。
+- **账户入口与退出**：顶栏账户按钮未登录点开登录门禁对话框（与 `/login` 同一条真实验证码链路，Portal 到 `body`）；已登录展开账户菜单，焦点管理对齐设计稿 `F.layer`；「外观」打开播放器既有设置抽屉；「我的收藏」显示收藏真源计数；个人中心/收藏页/下载/会员/设备等未实现入口用诚实占位 toast，计数与会员徽标显示 `—` / `未开通`，不伪造数值。退出登录弹 `alertdialog` 二次确认，确认后调 `authStore.logout()` 清本机会话（后端暂无注销端点），本机队列/收藏/偏好保留并 toast「已退出登录」；会话过期另由根布局弹一次性提示，游客撞 401 不误报。
+- **模态打开时全局快捷键让位**：登录门禁/设置抽屉等带 `data-modal-layer="true"` 的对话框打开时，播放器页全局 Space/q/t/Esc 不穿透；Esc 只关闭当前对话框并归还焦点，关闭后快捷键恢复。
+- **播放队列状态与同步**：设计稿只有本地队列；Web 端在 `QueueView` 队列标题行补充同步状态条（拉取中 / 保存中 / 已同步 / 离线 / 限流 / 失败 + 可重试阶段的「重试」按钮），状态文案集中在 `lib/queueSyncLabel.ts`，失败说明走 `failureNotice` 同会话按类去重；这是为暴露真实同步状态而加的补充 UI，不改动设计稿队列行的既有交互。
+- **歌单管理与同步**：设计稿补齐 `#plSync` 同步状态条、`#dlgPlManage` 管理对话框、`#dlgAddPl` 加入歌单对话框与行菜单 `data-row="addpl"`（设计稿只改内存名册、状态条登录后固定演示 `synced`）；Web 端按 `design/README.md`「歌单（音乐库 · 我的歌单）」落地真实交互与 `store/playlistSync.ts` 同步，状态文案集中在 `lib/playlistSyncLabel.ts`，失败说明走 `failureNotice` 的 `playlist:<kind>` 去重，401/403 停表时保留本机歌单且不显示状态条；管理与加入对话框 Portal 到 `body` 并带 `data-modal-layer="true"`，与全局快捷键让位规则一致。
 
 后台（`apps/console`，2026-12-28 由 `design/console/scripts/console.js` 等稿子整份移植）侧的修正——逐项对照表与实测读数在 `apps/console/README.md`：
 
@@ -273,7 +317,16 @@ Go 侧 `App` 只声明 `apiport` / `webport` / `adminport` 三个字段，`mobil
 - **顶栏去掉返回按钮**：设计稿 `#btnBack`（`chevron-left`，`setView('now')`）与真实浏览器返回、Esc 关闭抽屉、视图 tab 三处能力重复，已整段移除；`.topbar` 仍是 `flex + .topbar__spacer`，品牌区/分段器/右侧图标键的左中右对齐不受影响（`TopBar.tsx`）。
 - **主播放键去掉进度环**：删除 `.play-btn::after` 的 conic-gradient + radial mask 圆环与 `Dock.tsx` 上的 `--p` 内联值，键体只保留 1.5px 描边与播放/暂停图标切换；进度由音浪（竖条/波浪线）与队列/音乐库视图的 `.minibar__prog` 细条承载，避免同一信息画两遍。规范板「主播放键」条目文案同步改写（`ShowcasePage.tsx`）。唱片 `.np__disc` 的 conic 流光外环是另一回事，保持原样。
 - **音浪波浪线改为单线**：`buildWaveLinePath` 不再输出上下镜像的双子路径，而是单条以 `M` 开头、无 `Z` 闭合的 Catmull-Rom 平滑线，绕 `y=50` 中轴符号交替摆动；幅度 `7 + v * 41` 与竖条同源，叠加 `hash01(i, seed)` 派生的 ±12% 确定性抖动（夹到 48 以内，不越出 viewBox），同一输入结果恒定。新增纯函数 `waveLineYAt(src, ratio, width, seed)`（`ratio` clamp 到 [0,1]）供播放头 `#waveHead` 取贴线 y 值，`#waveHeadBar` 竖线保留；规范板演示 `ShowcaseWaveDemo` 复用同一函数，形态与播放器一致（`lib/wave.ts`、`WaveProgress.tsx`、`showcase/ShowcaseWaveDemo.tsx`）。
+- **曲目行动作改为直接按钮**：设计稿桌面行用「更多操作」浮层承载 8 项（加入播放队列 / 下一首播 / 收藏 / 添加到歌单 / 下载到本地 / 查看歌词 / 复制链接 / 举报），其中多数是占位或未接入；Web 音乐库「全部曲目」与「收藏曲目」行在 `.row__side` 直接给出「收藏」「加入队列」与「加入歌单」三枚 `icon-btn--sm`（`Row.tsx` 的 `onToggleLike` / `onQueue` / `onAddToPlaylist`，加入歌单为 `aria-label="加入歌单 {曲名}"`，对应设计稿行菜单的「添加到歌单」），不放其余占位菜单项；播放队列行显示拖拽抓手（`.row__grip`）与移除按钮（`Row.tsx` 的 `onReorder` / `onRemove`），不展示占位菜单项。
 - **播放头圆点贴线**：`waveLineYAt` 原先取「最近的采样点」，而符号交替使相邻两点分居上下两侧，实测 `#waveHead` 的 cy 离线 5–17 单位（视觉上是圆点飘在波浪线上下）。现与 `buildWaveLinePath` 共用同一组采样点（内部 `linePoints`）和同一份 Catmull-Rom 控制点：按目标 `x = ratio * 1000` 定位所属贝塞尔段，段内 x 单调，二分 24 次反解 `x(t) = targetX` 后取 `y(t)`，坐标再按路径 `toFixed(1)` 的同精度量化，故解析值与 `d` 画出的曲线严格重合（无需 `getPointAtLength`，jsdom 可测）。`ratio` 越界与 `NaN` 一律 clamp 到端点，采样点不足 2 个（宽度非有限）退回中轴 50 不抛错；`#waveHead` 的 cx 与 `#waveHeadBar` 竖线不变。契约由 `wave.test.ts`（按 `d` 字符串还原贝塞尔做独立比对）与 `PlayerPage.test.tsx`（DOM 上 cy 落在曲线纵向带内）双重锁定。
+- **音浪竖条的律动改为吃真实分带频谱（相对设计稿与早期实现的有意修正）**：设计稿 `.wave__bar` 跑 `@keyframes bar-live`（`scaleY(.82)→(1.1)`）并给每条随机周期 `--wd` 与负延迟 `--wdl`，制造「实时音浪」观感但与音频无关；Web 早期把 keyframes 换成电平驱动后仍只喂一路 `--lvl-rms`（另加 `.wave__bar:nth-child(3n)/(4n+1)` 两条分档），而响度归一化的成品里时域 RMS 近乎常数——两者叠加的结果是「几乎不动」。
+  现在的驱动是两路真实信号：`audioEngine.readSpectrum()` 把 FFT 按 30 Hz–9 kHz **对数**分成 12 档（`bandEdgesHz`；每档乘 `(f/1k)^0.25` 斜率补偿把低频档从 `getByteFrequencyData` 的饱和区拉出来），`useAudioLevels` 每帧写进 `--lvl-b0…b11`，`.wave__bar` 按位置各吃一档（左→右＝低频→高频，于是底鼓踩在左半排、镲片亮在右半排）并带自己的静态增益 `--lv-amp`（0.55–1，取代 nth-child）；另一路是**低频起振脉冲**（前 4 档正向 z 增量的均值除以固定刻度 `PULSE_REF`）按「低频吃满、高频吃四成」叠到各档——绝对能量被响度归一化压成常数之后，「比本档平时响多少」以及它的帧间增量是剩下的那点节奏信息。
+  同时把 `analyser.smoothingTimeConstant` 由 0.78 降到 0.6（按 60fps 每帧读一次，旧值权重 0.78 要走 10 帧≈165 ms 才到目标的 90%，底鼓起振会被滤平；0.6 是 5 帧≈85 ms），律动区间由 `.82–1.1` 改成 `.74–1.16`：电平归零（暂停或音频图没接上）停在 `.74`，比设计稿 rest 的 `.82` 矮一档——让出的这一截就是动态，条高真源仍是振幅包络，压太狠整排会塌，`--lv` 打满正好等于播放头圆点的 `1.16`，故整排高不过播放头。第一版只把 raw 分带能量接进这条刻度，真机复测依旧「一秒挪 0.02」——成品母带响度归一化后每档绝对能量近乎常数（低频档 p05/p50/p95 = 0.24/0.27/0.28），这才改成上面的每档自校准。语义未变——条高真源仍是振幅包络（拖到哪儿就是哪儿），分带只决定「谁跟着哪一段音乐起伏」；音频图没接上且没有本地 `envelope.peaks` 时频带是常数，宁可不抖也不造假节奏。`--wd`/`--wdl` 仍按同种子写入但已无 CSS 消费者，保留只为与旧稿逐条可比。契约由 `wave.test.ts`（分带纯函数）、`audioEngine.test.ts`（`readSpectrum` 分带与斜率补偿）、`useAudioLevels.test.ts`（12 档变量写入 + 「近乎常数的绝对能量也要起伏」的夹具对照 + 样式接线）、`WaveProgress.test.tsx`（DOM 侧逐条绑定）四层锁定；规范板 `ShowcaseWaveDemo` 一并绑同一套档位，避免它退回总电平后与播放器形态不一致。真机读数（Audius 流、手动逐帧泵送 150 帧 / 1.5 s，采样 12 条代表竖条的 `getComputedStyle().transform`）：单帧位移 p50 0.010 / p95 0.037，任一竖条在 250 ms 窗口内的纵向游走 p50 0.074 / p95 0.126，整排同帧跨度约 0.80–1.01（旧实现量级：一秒 0.02）。
+- **登录页不移植走查条**：设计稿 `auth.html` 的 `.demo-bar` 状态走查条与固定样本 `000000` 未迁入 `/login`；页脚改为真实口径（不保存密码、仅在本机保存登录令牌），左侧「曲库读数」用 `playerStore.tracks` 真实长度而非设计稿静态 8,240，服务条款/隐私政策保持占位链接（点击给出占位提示 toast）。
+- **歌单卡片管理钮的 DOM 结构**：Web 歌单卡片本体是 `<button class="card">`，HTML 不允许按钮嵌套按钮，故外层包 `.pl-card`、管理圆钮 `.card__manage` 作为同级按钮绝对定位到封面右上角（`calc(var(--sp-3) + 8px)` 对齐设计稿在 `.card__art` 内 top/right 8px 的视觉，并随 `.pl-card:hover` 上移 4px）；`aria-label="管理歌单"`、`title="管理歌单 · {歌单名}"`。`Icon.tsx` 按设计稿 sprite 路径补入 `i-plus` / `i-edit`。
+- **歌单真实口径补充**：管理对话框摘要显示真实 `自建歌单 · 共 N 首`（不沿用设计稿 mock 名册的示例差异文案）；加入歌单达到单张上限时提示 `《{歌单名}》已满 2000 首`（设计稿未列）；新建/改名上限与错误文案与设计稿一致。
+- **专辑墙不再造「未知专辑」假卡**：设计稿的专辑墙每张都对应一张真专辑，而把没有专辑名的曲目按兜底名聚合，会把一批互不相干的歌绑成一张假专辑（实测 `/trending` 回来的 Audius 批次一条专辑名都没有，整批会塌成一张假专辑）。现由 `groupTracksByAlbum()` 直接跳过没有真专辑名的曲目（与后端 `internal/store/library.go` 的 `album <> ''` 同口径），专辑身份取「专辑名 + 歌手」，入库目录登记的卡排在派生卡之前并显示后端 `trackCount`（解析不到曲目时芯片写「入库 N 首」，两侧都无读数才落「入库目录」）。代价是纯入库卡在点击时才回后端补取整张曲目，补取失败按 `《{专辑名}》补取失败 · {原因}` 说一次、库里确实没有曲目说《{专辑名}》里还没有入库曲目，都不改播放状态。
+- **入库目录装载状态是行内状态条、不是 toast**：`/catalog/tracks` 与 `/catalog/albums` 各一条腿，各自在原地显示「入库目录加载中… / 入库专辑加载中…」与「…装载失败 · {原因}」＋一枚 `.pl-sync-retry` 重试钮（`LibraryView.tsx` 的 `LegNotice`，`role=status`）。这里刻意不复用 `hooks/failureNotice.ts` 的 toast 通道：一次挂载最多两条腿，弹两次 toast 会盖住刚装载出来的列表，而设计稿给同步状态留的位置就是列表上方那条状态行（同 `.pl-sync` 的形制）。退避仍按服务端 `Retry-After`，闸门窗口内重复挂载不发第二下。
 
 ## 真实播放
 
@@ -314,7 +367,7 @@ audioEl(#soAudio) → MediaElementAudioSourceNode → gainNode ─→ audioConte
 
 - `document` 上的 `pointerdown` / `keydown`（capture + passive）都会尝试 `ensureStarted()`，覆盖鼠标、键盘与触屏用户。
 - `play()` 被拒 → `store.playing = false`、`html[data-audio="blocked"]`、一次性 toast「浏览器拦住了自动播放 · 点一下播放键即可出声」；再点一次就真的有声了。
-- 状态始终写进 DOM 便于自查：`html[data-audio]`（`idle/ready/blocked/suspended/unsupported`）与 `html[data-ctx-state]`（`running/suspended/none`）。
+- 状态始终写进 DOM 便于自查：`html[data-audio]`（`idle/ready/blocked/suspended/unsupported`）、`html[data-ctx-state]`（`running/suspended/none`）与 `html[data-viz-live]`（`0` / `1` = 频谱画布有没有接管音浪那一行，见「设计迁移说明」）。
 
 ### 时钟与 seek 的数据流
 
@@ -334,9 +387,14 @@ audioEl(#soAudio) → MediaElementAudioSourceNode → gainNode ─→ audioConte
 
 | CSS 变量 | 来源 | 消费方 |
 | --- | --- | --- |
-| `--lvl-rms` | AnalyserNode 时域 RMS；无 analyser 时用 `envelope.peaks` 按 `currentTime` 插值 | `.wave__bar` 竖条高度、`.wave__line` 呼吸幅度 |
-| `--lvl-low` / `--lvl-mid` / `--lvl-high` | FFT 能量均值，频段 20–160 Hz / 160 Hz–2 kHz / 2–8 kHz | `.eq i` 三根均衡器条 |
+| `--lvl-rms` | AnalyserNode 时域 RMS；无 analyser 时用 `envelope.peaks` 按 `currentTime` 插值 | `.wave__breath` 呼吸幅度；`.wave__bar` 的 `--lv` 兜底（无档位映射的 DOM，如首帧之前） |
+| `--lvl-low` / `--lvl-mid` / `--lvl-high` | FFT 能量均值，频段 20–160 Hz / 160 Hz–2 kHz / 2–8 kHz | `.eq i` 三根均衡器条、`.wave__breath` |
 | `--lvl-beat` | `envelope.beats` 的拍点相位（缺 `beats` 用 `bpm` 推算，再缺退化为跟随 rms） | 唱片 `.np__disc` / 转盘脉冲、`.row.is-playing` 当前行脉冲 |
+| `--lvl-b0` … `--lvl-b11` | `audioEngine.readSpectrum()` 的 30 Hz–9 kHz 12 档**对数**分带（每档乘 `(f/1k)^0.25` 斜率补偿）；每档再按本档自己的慢速均值/平均偏差做自校准（AGC，`shape × presence`），并叠一路低频起振脉冲（前 4 档正向 z 增量 × 逐档权重） | `.wave__bar` 逐条律动：建条时按位置写内联 `--lv: var(--lvl-bN)`，左右即低频到高频 |
+
+竖条的律动因此是**两路真实信号**：自校准后的分带能量决定「哪一条跟哪一段音乐起伏」，低频起振决定「踩点那一下的弹起」。
+响度归一化的成品里时域 RMS 接近常数（这也是早期版本「几乎不动」的原因），节奏信息主要住在频带的相对起伏与
+帧间差分里，所以驱动竖条的不再是 RMS 单标量。
 
 `prefers-reduced-motion: reduce`、`html[data-motion="off"]`、`html[data-fx="off"]` 三种情况会把变量冻结为中性值（不是 0，否则均衡器塌成一条线）并停止写样式——**只冻结动画，音频照常播放**。
 
@@ -374,26 +432,28 @@ document.documentElement.dataset   // audio / ctxState 两个轴
 - **无损解码链路**：曲库、封面、歌词、取流已对接后端真源（见「前端数据对接」），但没有 FLAC/APE 硬解码、DRM 与自建转码——远端音质由上游给出，`/search`、`/trending` 不含位深与采样率，界面因此只报「有损 · 未标明」。本地演示 8 首的时长与包络仍来自 `npm run gen:audio` 的同一次合成。仅在音源资产缺失或浏览器没有 `AudioContext` 时，播放时钟才回落到 `rAF` 模拟（暂停即停、单帧步长封顶 0.25s、后台返回不跳秒）。
 - **搜索页**：桥接层已有 `searchTracks()`，但搜索按钮 / `/` 仅 toast「设计稿未包含搜索页 · 见规范板 Roadmap」——设计稿没给界面，不自己造。
 - **下载与分享**：仅 toast 占位（「已开始下载 · FLAC 无损」「链接已复制到剪贴板」），不产生真实下载/剪贴板写入。
-- **占位内容**：hero 专辑收藏、歌手/专辑/全部链接仍为占位 toast；封面为演示原创图（后端不下发专辑图，`album` 字段 Audius 不填）。
-- **未含**：歌手/专辑详情页、歌词编辑与时间戳校准、均衡器/音效面板、歌单拖拽排序与封面自定义、下载与存储管理、虚拟列表、多语言与字体子集化、桌面端多窗口/系统媒体控制。登录后的账号态（会员、跨设备同步收敛冲突策略）已在 `favoritesSync` 侧备好接口口径，但真实登录链路未做端到端验收。
-- **已实现但旧稿为演示的增强**：队列逐条移除、清空、收藏行播放、静音/音量/键盘/波浪线 seek/单曲循环+随机语义修正等（见上节）。
+- **占位内容**：hero 专辑收藏、歌手/专辑链接仍为占位 toast；「全部 ›」已指向库内「全部曲目」区，不再是占位；封面为演示原创图（后端不下发专辑图，`album` 字段 Audius 不填）。
+- **未含**：歌手/专辑详情页、歌词编辑与时间戳校准、均衡器/音效面板、歌单拖拽排序与封面自定义、下载与存储管理、虚拟列表、多语言与字体子集化、桌面端多窗口/系统媒体控制。邮箱验证码登录、账户菜单、退出与会话过期已接真实 API，播放队列与自建歌单在登录后与服务端同步；会员/设备/下载/个人中心等仍为诚实占位，真实 PG/Redis/SMTP 端到端与浏览器人工验收仍需补做。
+- **已实现但旧稿为演示的增强**：队列逐条移除、清空、拖动排序、收藏行播放、静音/音量/键盘/波浪线 seek/单曲循环+随机语义修正等（见上节）。
 - 响应式与安全区沿用设计稿 CSS 断点（≤1080 / ≤900 / ≤720 / ≤420）与 `100dvh` / `env(safe-area-inset-*)`；仓库内未提交浏览器 E2E 工具，交付前已用真实 Chrome 对生产构建的 `/` 与 `/showcase` 做交互与响应式复核（340–1440 共 14 档宽度 × 竖条/波浪线两种形态零横向溢出、路由跳转/刷新/未知路径重定向、主题与对比度重算、抽屉焦点、波形两种形态 seek、持久化等），窄屏布局重叠、抽屉焦点、全屏歌词横向偏移与 tab 可访问名四处问题即由此发现并修复；歌词居中改动另跑了一轮专项复核（340–1440 共 9 档宽度 × 竖条/波浪线两种形态 + 三种歌词模式 + 切歌后，192 项断言全绿）。
 
 ## 测试
 
-- `src/lib/*.test.ts`：音浪散列/路径/包络、WCAG 对比度纯函数与离屏探针。
-- `src/lib/audioEngine.test.ts`：音频图连接顺序（`source → gain → destination`、gain 旁路进 analyser 且 analyser 不回连）、`createMediaElementSource` 幂等与建图失败退化、ctx 未 running 不接图、`play()` 被拒标 `blocked`、seek 的 ≤10 次/秒节流与元数据前排队、音量/静音以元素为真源、无 `AudioContext` 路径不抛错。
+- `src/lib/*.test.ts`：音浪散列/路径/包络、律动分带（`bandEdgesHz` 对数对齐、`bandOfIndex` 连续单调且 12 档全有人接、逐条静态增益可重放）、脊线律动（`ridgeGainAt` 档间连续插值所以线形不露 12 段等高台阶、只改高度不改横坐标、没有电平可吃时退回静态地图、顶到上限夹住、游标沿活曲线取 `y` 与静态地图解得开）、单侧脊线形状（贴基线 `y=92` 且峰只向上、切割线下有死区再陡升、平滑中等包络仍读成「平地 + 稀疏圆头峰」）、WCAG 对比度纯函数与离屏探针。
+- `src/lib/audioEngine.test.ts`：音频图连接顺序（`source → gain → destination`、gain 旁路进 analyser 且 analyser 不回连）、`createMediaElementSource` 幂等与建图失败退化、ctx 未 running 不接图、`play()` 被拒标 `blocked`、seek 的 ≤10 次/秒节流与元数据前排队、音量/静音以元素为真源、无 `AudioContext` 路径不抛错、`readSpectrum` 的 12 档对数分带（桩谱逐档不等、平坦谱经 `(f/1k)^0.25` 补偿后高频更响、无 analyser 时返回 `false` 且不写缓冲区）。
 - `src/lib/audioAssets.test.ts`：阶段 1 生成物契约的读取口径——内联包络、外部 id（对象表/数组表/`envelopeOf` 函数三种形态）、`peaks` 非法（空/过短/非数值）视为不可用、`audio.ts` 缺席或内部 mp3 没生成齐时不抛错、`onTrackAudioReady(id, cb)` 的即时/晚到/一次性回调与退订安全。
 - `src/hooks/usePlayerClock.test.tsx`：`currentTime` 直接写进 store（元素不动 store 就不动，证明不是累加 `dt`）、`realDur` 接管 `aria-valuemax` 与「-剩余」、`ended → next(true)` 与单曲循环原地重来、`trackEpoch` 换 src / `seekNonce` 写 currentTime 的节流窗口、autoplay 拒绝后 `playing=false` + `data-audio=blocked` + 一次性 toast、无音源资产时回落 `advance(dt)`、音源晚到后接上真时钟、电平每帧写 `--lvl-*` 而不 `setState`。
-- `src/hooks/useAudioLevels.test.ts`：无 AnalyserNode 时用包络插值出 `rms/low/mid/high` 与拍点相位、五个变量的值域与「不碰 store」、冻结态（`fx=off` / `motion=off` / `prefers-reduced-motion`）不影响音频状态、暂停后按衰减系数收敛。
-- `src/store/playerStore.test.ts`：默认值、切歌/上一首/循环/随机、时钟推进、队列排序/移除/清空、收藏、音量与静音、持久化切片与坏数据水合防御、系统偏好首次读取。
-- `src/router/router.test.tsx`：Vue Router 风格路由表（name / meta.title / children / redirect）、适配后的 `handle` / index / `<Navigate replace />`、`/` 与 `/showcase` 的标题与页面渲染、未知路由重定向到播放器且标题正确。
-- `src/pages/PlayerPage.test.tsx`：渲染与播报、主题/抽屉焦点归还/Esc/遮罩、快捷键与滑杆/tab/原生按钮冲突、静音音量一致性、歌词状态与逐字/滚动/居中、队列与收藏行交互、库/卡片/占位 toast、双形态波形 seek、toast 生命周期、路由跳转。
+- `src/hooks/useAudioLevels.test.ts`：无 AnalyserNode 时用包络插值出 `rms/low/mid/high` 与拍点相位、五个变量的值域与「不碰 store」、冻结态（`fx=off` / `motion=off` / `prefers-reduced-motion`）不影响音频状态、暂停后按衰减系数收敛；频带通道另有 6 例：`bandsFromLevels` 摊档形状、`pumpLevelFrame` 写满 12 档且各档互不相等、谱面抬升当帧就抬高读数（瞬态没被平滑吃掉）与 `pulseWeight` 的两端权重、每档自校准的夹具对照（±9% 的绝对调制下 raw 极差 <0.05 而输出极差 >0.2；退回旧口径只剩 0.028）、暂停时频带与标量一起衰减、样式侧接线锁（`base.css` 给满 12 档初值、`.wave__bar` 吃 `--lv` 且不再有 nth-child 分档）。
+- `src/components/WaveProgress.test.tsx`（9 个测试）：竖条律动的 DOM 侧接线锁——每条 `.wave__bar` 的内联 `--lv` 等于 `var(--lvl-bN)` 且 12 档全有人接、`--lv-amp` 落在 0.55–1、换曲重绑（形状与档位随曲目 id 一起换）、没有曲目时 0 条；波浪线形态另有 6 例锁「逐帧重画只动高度」——首帧之前已播层与未播层同源、吃过电平帧之后已播层被重画而未播层不动、活采样点与静态地图同横坐标同点数、游标贴的是真正画出来的那条活线、React 重渲染不把活曲线打回静态地图且圆点按新位置重新贴线、竖条那一路不吃线形重画。
+- `src/store/playerStore.test.ts`：默认值、切歌/上一首/循环/随机、时钟推进、队列排序/移除/清空、`reorderQueue` 拖动重排（保持当前曲目身份与进度）、`playTracks` 整张合集替换队列（去重、并真源、`startId`、空操作）、收藏、音量与静音、持久化切片与坏数据水合防御、系统偏好首次读取。
+- `src/lib/albumGroups.test.ts`：专辑聚合（本地按首次出现成组、远端按专辑名+歌手、混编与脏条目跳过）与 `buildAlbumCards` 的入库/派生合成——入库卡排前、同身份复用派生组并标 `both`、缺封面时按身份派生色相、`trackCount` 非正数收敛成 null、纯空白专辑名不进列表（本批推翻的旧断言「未知专辑兜底」逐字留在用例注释里）。
+- `src/router/router.test.tsx`：Vue Router 风格路由表（name / meta.title / children / redirect）、适配后的 `handle` / index / `<Navigate replace />`、`/`、`/login` 与 `/showcase` 的标题与页面渲染、未知路由重定向到播放器且标题正确。
+- `src/pages/PlayerPage.test.tsx`：渲染与播报、主题/抽屉焦点归还/Esc/遮罩、快捷键与滑杆/tab/原生按钮冲突、静音音量一致性、歌词状态与逐字/滚动/居中、队列与收藏行交互、队列当前行 `aria-current`/拖拽/↑↓ 键调位、库/卡片/占位 toast、整张专辑入队与全部曲目行播放/喜欢/加入队列、进度线 seek 与音浪行只剩底色、toast 生命周期、路由跳转。
 - `src/pages/ShowcasePage.test.tsx`：偏好轴复位、01–09 章节与结构、主题/强调色切换触发对比度表重算、演示音浪 96 根竖条与形态切换、返回原型链接。
 
 数据对接一轮新增：
 
-- `src/lib/api.test.ts`：信封拆解、`ApiError` 的 `code`/`retryAfterMs`、`Retry-After` 的秒数与 HTTP-date 两种形态、取词 404 与 5xx 的可区分性、游客收藏接口的 401 处理。
+- `src/lib/api.test.ts`：信封拆解、`ApiError` 的 `code`/`retryAfterMs`、`Retry-After` 的秒数与 HTTP-date 两种形态、取词 404 与 5xx 的可区分性、游客收藏接口的 401 处理；目录 `/catalog/tracks`、`/catalog/albums` 的过滤分页与空响应收敛；歌单 CRUD/曲目接口以及播放队列 GET/PUT/DELETE 的路径、方法、请求体与参数校验。
 - `src/store/playerStore.catalog.test.ts`：`loadCatalog` 的在飞去重、成功只落一次、429 才进闸门（「后端没起」不被换算成等待时长）、`Retry-After` 窗口内不再打第二下、换曲身份续接（`resumeId`）、`recoverPosition` 的秒→毫秒口径。
 - `src/store/audioBind.test.ts` / `store/useCatalogAudio.ts`：远端取流地址绑定、本地演示曲目不被接管、`crossOrigin` 与 `needsStreamBind` 的竞态处理。
 - `src/store/playlistStore.test.ts`：常听/收藏/默认三张系统单派生、用户歌单增删改与封顶、旧 `liked` 一次性播种、独立存档键与版本、游客期零 API。
@@ -403,3 +463,39 @@ document.documentElement.dataset   // audio / ctxState 两个轴
 - `src/hooks/useLyrics.test.ts`：取数中 / 确实没词 / 请求失败三态互不冒充、`Retry-After` 退避、签名式依赖（修掉过一版渲染风暴）。
 - `src/components/Cover.test.tsx`：坏 URL 后 `<img>` 不在树里（`isConnected === false`）、占位色相与 `hueOf` 同源、黑胶旋转层子序不变、`alt` 语义随占位保留。
 - `src/components/RemoteFace.test.tsx`：远端面孔（封面/专辑名/时长）不再折算成本地《万妖图录》，取词在飞时说的是「正在取词」。
+
+登录与队列同步一轮新增/补齐：
+
+- `src/store/authStore.test.ts`：会话水合（无 token 清理残留摘要、带 token 乐观恢复并 `/me` 复核、401/403 过期、离线保留）、打码账号、登录写 token+摘要+收藏对齐、退出/过期不误清游客态、`lastEnded` 一次性语义。
+- `src/store/libraryStore.test.ts`：入库目录两半区的装载契约——落库行必须经 `rowToApiTrack` 换算（取流地址由 `externalId` + `source` 拼出，用数字主键会 404）、`limit=200` 取满后端上限、同帧两处调用只发一份请求、ready 复用零请求、`refresh` 才重打；两条腿独立计成败（专辑 500 不带走曲目读数，下一次只补失败那条）、429 按 `Retry-After` 抬退避闸门且 force 可突破、离线读数一个都不掉且下一次挂载能自愈、脏响应收敛成空数组；`albumTracks` 的查询参数（无歌手时不带 `artist=`）、成功结果缓存与同键在飞去重、失败不写缓存下次仍重试；`mergeLibraryTracks` 的入库优先顺序、跨源同键去重（撞键保留入库镜像的元数据）与脏条目跳过。
+- `src/store/queueSync.test.ts`：可同步队列投影（仅远端身份、去重、封顶 2000）、签名稳定性、`parseRemoteQueue` 残缺响应拒绝、启动拉取服务端优先/首次上传本地队列与 `pinQueue`、防抖上传与改回基线取消、429 `Retry-After`/离线/逻辑错误分类与重试、401/403 停同步、代际隔离。
+- `src/lib/queueSyncLabel.test.ts`：同步各相位文案与 error 空白原因兜底。
+- `src/pages/LoginPage.test.tsx`：登录页外观弹层与主题/强调色共用、校验、60s 倒计时、真实发送/登录链路、429 倒计时、401 拒绝态、成功对话框、占位链接、动态曲库读数与可访问性。
+- `src/components/OtpInput.test.tsx` / `AccountControl.test.tsx`：6 格验证码输入的自动前进/粘贴/退格/方向键与无障碍；账户入口未登录门禁、已登录菜单焦点循环/占位项/外观抽屉/退出确认与会话清理。
+- `src/pages/PlayerAuthSync.test.tsx`：集成验证模态打开时快捷键让位与 Esc 归还焦点、门禁真实登录后带票 GET/PUT 队列并显示「队列已同步」、退出停同步且保留本机队列、同步状态相位流转与失败说明去重、带票挂载 `/me` 401 一次性过期提示、游客撞 401 不误报。
+- `src/lib/api.test.ts` / `src/hooks/failureNotice.test.tsx`：补齐认证客户端（发码/登录/`/me`）、`PUT /library/queue` 的 `tracks`+`currentIndex` 路径与本地校验、队列同步失败文案与 `queue:<kind>` 去重。
+- 登录/队列同步一轮收口时读数：`npm run test -w @soforge/web` 33 个测试文件 / 618 个测试通过；`npm run typecheck`、`npm run lint`、`npm run build` 均通过。
+
+歌单管理与同步一轮新增/补齐：
+
+- `src/store/playlistSync.test.ts`（27 个测试）：可同步 key 投影与签名、拉取合并规划（服务端优先 / 创建 / 认领 / 墓碑 / 200 张上限）/ 推送（建单、改名、整表替换、删除墓碑、并发与代际隔离）、失败分类重试、401/403 停表。
+- `src/lib/playlistSyncLabel.test.ts`（3 个测试）：歌单同步各相位文案与 error 空白原因兜底。
+- `src/components/PlaylistDialogs.test.tsx`（5 个测试）：管理对话框（改名校验、调序/移出、缺失 key 保留、清空/删除二次确认与墓碑、Esc 焦点归还、播放行/播放全部先关对话框）、加入歌单（空态、新建校验、重复提示、点选加入）、同步状态条（仅登录后显示、各相位文案与重试钮）。
+- `src/pages/PlayerAuthSync.test.tsx`（7 个测试）：新增登录后歌单同步集成用例——带票拉取、失败离线与一次性 toast、点击重试后导入远端歌单并显示已同步；本地新建歌单 POST 建单 + PUT 曲目回落远端绑定并回到已同步。
+- `src/hooks/failureNotice.test.tsx`：补歌单同步失败文案与 `playlist:<kind>` 去重键（与队列/曲库互不干扰）。
+- 歌单续作收口时读数：`npm run test -w @soforge/web` 36 个测试文件 / 665 个测试通过；`npm run typecheck`、`npm run lint`、`npm run build` 均通过；`go build ./... && go vet ./... && go test ./internal/...` 全通过；`node --check design/scripts/app.js` 通过。
+
+播放状态同步一轮新增/补齐：
+
+- `src/store/queueSync.test.ts`（47 个测试）：新增播放状态投影/离散签名/快照解析、服务端非空快照还原队列与播放状态（含进度夹紧）、旧服务端缺播放字段保留本机状态、空队列快照应用偏好且不覆盖本机进度、本地非默认偏好上传空快照、随机/循环/暂停/音量/静音防抖合并 PUT、seek 进度同步与微小抖动过滤、每 5 秒静默补传进度与暂停/本地曲目/停止静默、静默补传失败重试、flush 进度阈值。
+- `src/lib/api.test.ts` / `src/store/playerStore.test.ts` / `src/pages/PlayerAuthSync.test.tsx`：补齐队列播放状态字段的响应归一化与 PUT 透传/本地校验、`hydratePlayback` 还原（时长夹紧、`applyPosition:false`、`seekNonce` 阈值、音量 0 强制静音与非法字段回落）、集成 PUT 载荷带默认播放状态。
+- 全量当前读数：`npm run test -w @soforge/web` 36 个测试文件 / 689 个测试通过；`npm run typecheck`、`npm run lint`、`npm run build` 均通过（build 仅有既有 chunk >500 kB 提示）；`go build ./... && go vet ./... && go test ./internal/... -count=1` 全通过。
+
+频谱律动落码与进度线迁移一轮新增/补齐：
+
+- `src/lib/spectrumViz.test.ts`（28 个测试）：把设计稿 viz 内核按纯函数分六组锁住——取色（`rgb()/rgba()` 与 `--wave-idle` 那种 `color(srgb … / a)` 都解得开、分量 0..1 要放大、alpha 是**乘**进来不是覆盖、解不开退回中性灰而不是画成透明、`buildPalette` 每个令牌只解析一次）、几何（播放头档位对齐设计稿实测锚点 10%/50%/90% → 5/29/52、条宽按 CSS flex 分配而非 `pitch − gap`、柱高夹住越界值、胶囊圆角取条宽与柱高之半、条数仍走 `lib/wave` 那根轴 1036px → 162 根、量不到尺寸就不接管、dpr 双帽先听 `maxDpr` 再听像素预算）、AGC 与冷启动（首帧按本档电平播种不等三秒爬升、恒定谱形不产生脉冲、`onsetGate` 挡掉小幅上浮、读不到谱 `advance` 为假）、平滑与暂停回落（向静止包络交叉淡化而非瞬掉、没包络时按 decay 收敛、后台标签页回来的那一帧整帧丢掉、attack > release）、降级阶梯（连续超帧预算才降档、一帧好帧只回冲一个计数不清零、条数减半 → 停画并交出这一行、换曲 reset 清 AGC 与脉冲）、画法（静档一次画 n 根梳齿、已播 / 未播分两趟且播放头那根再画一次、没有进度时整排按已播着色、bloom 只在低频起来时叠且总和不超过 `bloomGain`）。
+- `src/components/SpectrumCanvas.test.tsx`（13 个测试）：接管与交还——读到真谱才接管并按行宽与 `--wave-h` 定画布尺寸；没有音频图、拿不到 2d 上下文、关掉炫彩、波浪线形态四种情形分别不接管或把 `data-viz-live` 落回 `0`（关炫彩那条锁的是「画布被 CSS 撤下而接管标志还留着 ⇒ 这一行两头都没有」），卸载写回 0 并退订；减弱动效接管但只画一张静帧且重复帧不再烧画布，没有静止包络时不接管（平地不是「这首歌的波形」），冻结态下 seek 仍要重画静帧（播放头是这一行剩下的进度反馈）；四条接线锁——`.wave__bars` 与画布互斥、宿主不自起 rAF（帧挂在 `subscribeLevels` 上，见「动画吃哪一路电平」）、`main.tsx` 引 `viz.css` 且排在 `player.css` 之后、画布放在静态柱之前以对齐那一排的左边缘。
+- `src/components/SeekLine.test.tsx`（11 个测试）：滑杆身份与读数同源（`role` / `tabindex` / `aria-label` / `aria-valu*` 与 `--p` 全吃 store，`--p` 两位小数）、按下即 seek 且 `audioEngine.seek(…, true)` 在按下与抬手各补一次精确写入（绕开 ≤10 次/秒的节流窗口）、拖动连续 seek 而抬手之后的移动只改气泡、气泡指着哪儿读哪儿且指针离开轨道后回到播放头、轨道量不到宽度落 0 不猜位置、没有当前曲目时不接受操作也不报假读数、`←→` 5 秒（`Shift` 30）/ `↑↓` 5 秒 / `Home` `End` 到两端（`End` 留 1 秒余量，与搬过来之前同口径）、按键 `stopPropagation` 之后冒泡到不了 `document`（播放器页的全局快捷键就挂在那儿，于是不会跟着切歌）；三条接线锁——`WaveProgress.tsx` 源码里没有滑杆属性、没有指针与按键处理、没有 `waveTip`，但 `is-played` / `is-head` / `waveClipRect` 必须留下，`<SeekLine />` 挂在歌词预览与 `.np__right-foot` 之间，`player.css` 里那条 `border-top` 换成 1px 的 `var(--line)` 轨道且 `.wave` 不再声明 `cursor` / `touch-action`。
+- 四把锁的反向注入（证明断言是活的而非恒真）：删掉 `SeekLine.tsx` 里 `ArrowRight` 分支的 `ev.stopPropagation()`、给 `WaveProgress.tsx` 的根 `div` 加回 `role="slider"`、给 `.np__right-foot` 加回 `border-top: 1px solid var(--line)`、给 `.wave` 加回 `cursor: pointer; touch-action: none` —— 各恰好 1 条红且对照臂仍绿。注入前先 `cp` 出副本，还原后 `md5sum -c` 三个文件全 OK（工作树常脏且并发，不走 `git checkout --`）。
+- 真机读数（内置浏览器：`design/index.html` / `design/mobile.html` 走本地静态服务，`apps/web` 走 9001 dev）：1707×1035 下进度线上下各 20px 间隙，按下 25% ⇒ 设计稿 `aria-valuenow` 63 / `#tCur` 1:03、抬手 75% ⇒ 188 / 3:08；Web 侧按下 25% ⇒ `--p` 25.00%、`aria-valuenow` 882、`#tCur` 14:42，且 `<audio>.currentTime` 同值——这条必须分两次取，React 在同一 tick 里还没刷 DOM，同 tick 读会假报「没跳」。`.np__right-foot` 的 `border-top-width` 与 `padding-top` 均为 0px，轨道静止 1px、悬停 / 聚焦 3px；`#wave` 的 `cursor` / `touch-action` 落回 `auto` 且 `role` / `tabindex` 已不在树上，Web 侧整页 `[role=slider]` 只剩 `seekLine` / `volSlider` / `blurSlider`。播放中 `html[data-viz-live]=1`、`.wave__bars` computed `display: none`，画布 backing 1514×69（CSS 1010×46 @ dpr 1.5）上数到 55,035 个不透明像素、1,190 个亮列——画布真在画。机身页未回归：`#mWave` 仍是 `role="slider"` + `cursor: pointer` + `touch-action: none`，按下 60% ⇒ 150、抬手 80% ⇒ 201，气泡同步 3:21。横向溢出只在 340 档出现 `docOx = 3`（把 `#seekLine` 摘掉是同一元素同一读数，与本轮无关；`design/README.md` 已写明 320–341 档不作支持），裁切清单恒定 1 项 `.play-btn.is-playing`（`scrollWidth` 67 > `clientWidth` 61，各宽度都在）。设计稿页 console error / warn 0；Web 页 3 条 error 全是远端资源加载失败（封面 CDN 一条 502 一条超时、`/api/v1/tracks/:id/lyrics` 一条 404），没有页面异常与 React 警告。
+- 本轮收口读数：`npm run test -w @soforge/web` 41 个测试文件 / 780 个测试（751 通过、29 失败）——29 条红的名单与本批改动前那次全量运行逐字相同（双向差 0），增量是 3 个新套件 52 例 + `WaveProgress.test.tsx` 3 → 9 + `wave.test.ts` 13 → 20，本批四个套件合计 61 例全绿；`npm run typecheck` rc=0、`npm run lint` rc=0、`node --check design/scripts/app.js` / `viz.js` / `mobile.js` 全通过。

@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { Outlet } from 'react-router-dom';
 import { IconSprite } from './components/Icon';
 import { Toasts } from './components/Toasts';
@@ -8,7 +8,10 @@ import { usePlayerClock } from './hooks/usePlayerClock';
 import { useToasts } from './hooks/useToasts';
 import { AUDIO_ELEMENT_ID } from './lib/audioEngine';
 import { useRouteMeta } from './router/useRouteMeta';
+import { hydrateAuth, useAuthStore } from './store/authStore';
 import { usePlayerStore } from './store/playerStore';
+import { startPlaylistSync, stopPlaylistSync } from './store/playlistSync';
+import { startQueueSync, stopQueueSync } from './store/queueSync';
 import { useCatalogAudio } from './store/useCatalogAudio';
 
 /**
@@ -29,18 +32,23 @@ import { useCatalogAudio } from './store/useCatalogAudio';
  *
  * 另外两件「只在根上做一次」的数据接线：
  *  - `useCatalogAudio()`：**必须排在 `usePlayerClock(...)` 之后**。同一次 `trackEpoch` 变更里
- *    effect 按声明顺序跑，时钟先把远端曲目打成 `unsupported`（构建期资产表查不到它），
+ *    effect 按声明顺序跑，时钟先把没有本地资产的曲目打成 `unsupported`，
  *    这个 hook 再把元素接到后端同源取流地址上。反过来挂会被空 src 覆盖，等于没声音。
  *  - 首次挂载打一次 `loadCatalog()`：后端缺席时它自己把失败形态记进 `catalog*`，
- *    真源仍是本地演示 8 首——界面照常能播。
- *    **失败不再静默**（2026-12 改的这条决定）：演示集冒充真曲库比多一枚提示更糟，
- *    所以失败时由 `hooks/failureNotice` 给一次性说明，限流带上后端给的秒数、未连通指向后端。
+ *    曲库保持为空，不回落任何本地演示数据。
+ *    失败由 `hooks/failureNotice` 给一次性说明，限流带上后端给的秒数、未连通指向后端。
  *    一次性 = 同一会话同一类别只弹一次，重渲染与重试失败都不会再刷屏。
  */
 export default function App() {
   const { toasts, toast } = useToasts();
   const routeMeta = useRouteMeta();
   const title = routeMeta?.title;
+  const authHydrated = useAuthStore((s) => s.hydrated);
+  const signedIn = useAuthStore((s) => s.signedIn);
+  const authSessionId = useAuthStore((s) => s.sessionId);
+  const authUid = useAuthStore((s) => s.user?.id ?? 0);
+  const lastEnded = useAuthStore((s) => s.lastEnded);
+  const prevEndedRef = useRef<string | null>(null);
 
   /* 自动播放被策略拦截时的一次性说明：界面会诚实回到「已暂停」，不能显示正在播放却没声音 */
   const onAutoplayBlocked = useCallback(
@@ -60,7 +68,46 @@ export default function App() {
   useCatalogAudio();
 
   /* 曲库真源装载（幂等：store 内部有在飞去重 + 已成功判定 + 限流闸门）。
-     失败不拦渲染，只补一条一次性口径：用户得知道现在这份列表是演示集。 */
+     失败不拦渲染，只补一条一次性口径：用户得知道曲库为什么还没加载出来。 */
+  /* 登录会话恢复（token + 摘要）；有摘要时向 /me 复核，不阻塞首屏与播放 */
+  useEffect(() => {
+    void hydrateAuth();
+  }, []);
+
+  /* 队列同步随登录态启停：登录/恢复会话后启动，退出/过期/卸载时停表；本机队列始终保留 */
+  useEffect(() => {
+    if (!authHydrated) return;
+    if (!signedIn) {
+      stopQueueSync();
+      return;
+    }
+    startQueueSync();
+    return () => stopQueueSync();
+  }, [authHydrated, signedIn, authSessionId]);
+
+  /* 歌单同步随登录态启停；账号 id 变化（会话恢复补齐 user）时重启，以便给既有远端绑定补 owner 标记、
+     按新账号隔离外账号歌单。本机歌单始终保留，退出/过期只停表不删数据 */
+  useEffect(() => {
+    if (!authHydrated) return;
+    if (!signedIn) {
+      stopPlaylistSync();
+      return;
+    }
+    startPlaylistSync();
+    return () => stopPlaylistSync();
+  }, [authHydrated, signedIn, authSessionId, authUid]);
+
+  /* 会话过期的一次性说明：只在「已有一个会话被 401/403 结束」时弹一次；
+     游客撞 401 不会写 lastEnded（authStore.endSession 只在 hadSession 时落值），
+     手动退出走 logout 的确认与 toast，不在这里重复提示。 */
+  useEffect(() => {
+    const prev = prevEndedRef.current;
+    prevEndedRef.current = lastEnded;
+    if (lastEnded === 'expired' && prev !== 'expired') {
+      toast('登录已过期 · 本机队列、收藏与歌单仍保留，重新登录后继续同步', 'shield');
+    }
+  }, [lastEnded, toast]);
+
   useEffect(() => {
     void usePlayerStore
       .getState()

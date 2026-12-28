@@ -21,6 +21,9 @@
   --n-90: #e8ecf1;
   --n-100:#ffffff;
 
+  /* 首字色块（头像）字色：面是固定明度 oklch 色块，不随主题翻面 */
+  --tile-ink: #fffdf7;
+
   /* 阶 */
   --sp-1: 4px;   --sp-2: 8px;   --sp-3: 12px;  --sp-4: 16px;
   --sp-5: 20px;  --sp-6: 24px;  --sp-8: 32px;  --sp-10: 40px;
@@ -274,6 +277,36 @@ html[data-theme="linen"] {
   --accent-text:   var(--accent-lo);
 }
 
+/* ---------- 3b. 状态色（表单校验 / 账户 / 同步状态）----------
+   暗场提亮当文本色，浅场压深当文本色：--*-text 按正文对待（须 ≥4.5:1），
+   --*-hi/--*-wash 只用于图形与底纹。 */
+:root {
+  --danger: #f2555a;      --danger-hi: #ff8085;   --danger-text: #ff8085;
+  --danger-wash: rgba(242,85,90,.14); --danger-line: rgba(242,85,90,.36);
+  --on-danger: #1c0507;
+
+  --ok: #3ecf8e;          --ok-hi: #6fe3ad;       --ok-text: #6fe3ad;
+  --ok-wash: rgba(62,207,142,.13);    --ok-line: rgba(62,207,142,.34);
+  --on-ok: #04140d;
+
+  --warn: #e8a33d;        --warn-hi: #f5bd66;     --warn-text: #f5bd66;
+  --warn-wash: rgba(232,163,61,.13);  --warn-line: rgba(232,163,61,.34);
+  --on-warn: #170f04;
+}
+html[data-theme="linen"] {
+  --danger: #b3261e;      --danger-hi: #8f1d17;   --danger-text: #8f1d17;
+  --danger-wash: rgba(179,38,30,.09);  --danger-line: rgba(179,38,30,.30);
+  --on-danger: #fffdf7;
+
+  --ok: #147a4f;          --ok-hi: #0e5c3b;       --ok-text: #0e5c3b;
+  --ok-wash: rgba(20,122,79,.09);      --ok-line: rgba(20,122,79,.28);
+  --on-ok: #f2fbf6;
+
+  --warn: #8a5a12;        --warn-hi: #6d470d;     --warn-text: #6d470d;
+  --warn-wash: rgba(138,90,18,.10);    --warn-line: rgba(138,90,18,.28);
+  --on-warn: #fffaf0;
+}
+
 /* ---------- 4. Component 层 ---------- */
 :root {
   /* 光环 / 唱片 */
@@ -318,6 +351,17 @@ html[data-theme="linen"] {
   --row-h: 60px;
   --row-hover: var(--surface-1);
   --row-active: var(--accent-wash);
+
+  /* 表单 / 账户（认证页与播放器账户入口共用一套几何） */
+  --field-h: 46px;
+  --field-bg: var(--surface-1);
+  --field-line: var(--line-strong);
+  --avatar-1: 32px;
+  --avatar-2: 44px;
+  --avatar-3: 64px;
+  --avatar-4: 88px;
+  --menu-bg: var(--glass-strong);
+  --menu-min-w: 196px;
 
   /* 海报态背景（html[data-poster="on"]）：数值集中在此，base.css 只引用不写字面量。
      --poster-ink 由各主题给出（暗场=深色基调，素白=宣纸色），a-* 是压暗层各区的等效覆盖度。

@@ -44,8 +44,8 @@ export function PlayerPage() {
   const view = usePlayerStore((s) => s.view);
   const playing = usePlayerStore((s) => s.playing);
   const track = usePlayerStore(selectCurrentTrack);
-  /* 远端曲目没有专辑表：albumOf 查不到会悄悄回落到《万妖图录》，背景与封面会整列表同一张 */
-  const album = albumFaceOf(track);
+  /* 专辑面孔走 albumFaceOf；没有当前曲目时背景为空，不回落固定封面 */
+  const album = track ? albumFaceOf(track) : null;
   const trackEpoch = usePlayerStore((s) => s.trackEpoch);
   /* 远端行落地后把整条 ApiTrack 记进收藏元数据登记簿，之后上传收藏才带得出 artwork/音质字段 */
   const catalog = usePlayerStore((s) => s.tracks);
@@ -66,7 +66,7 @@ export function PlayerPage() {
 
   /* 双层背景封面交叉淡入。远端曲目常常没有 artwork ⇒ art 是空串，
      Stage 对空值不留 inline style，落回 CSS 自己的氛围底，不会被抹成白屏 */
-  const art = album.art ?? '';
+  const art = album?.art ?? '';
   const [stage, setStage] = useState<{ a: string; b: string; active: 'a' | 'b' }>(() => ({
     a: art,
     b: '',
@@ -96,25 +96,29 @@ export function PlayerPage() {
     if (trackEpoch === prevEpochRef.current) return;
     prevEpochRef.current = trackEpoch;
     const cur = currentTrackOf(usePlayerStore.getState());
-    setLive(`正在播放 ${cur.title}，演唱 ${cur.artist}`);
+    setLive(cur ? `正在播放 ${cur.title}，演唱 ${cur.artist}` : '没有正在播放的曲目');
   }, [trackEpoch]);
 
   const prevPlayingRef = useRef<boolean | null>(null);
+  const liveTitle = track?.title ?? '未在播放曲目';
   useEffect(() => {
     const prev = prevPlayingRef.current;
     prevPlayingRef.current = playing;
     if (prev === null) {
-      setLive(`${playing ? '已播放' : '已暂停'} ${track.title}`);
+      setLive(`${playing ? '已播放' : '已暂停'} ${liveTitle}`);
       return;
     }
     if (prev !== playing) {
-      setLive(`${playing ? '已播放' : '已暂停'} ${track.title}`);
+      setLive(`${playing ? '已播放' : '已暂停'} ${liveTitle}`);
     }
-  }, [playing, track.title]);
+  }, [playing, liveTitle]);
 
   /* 全局快捷键 */
   useEffect(() => {
     const onKeyDown = (ev: KeyboardEvent) => {
+      /* 模态对话框（登录门禁 / 退出确认）打开时，快捷键一律让位：
+         Esc 由对话框自己的捕获监听处理并阻止冒泡；其余键不该穿透去切歌、切视图或调音量 */
+      if (document.querySelector('[data-modal-layer="true"]')) return;
       if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
       if (isEditableTarget(ev.target)) return;
       const target = ev.target instanceof Element ? ev.target : null;
@@ -179,6 +183,7 @@ export function PlayerPage() {
         }
         case 'h': {
           const cur = currentTrackOf(store);
+          if (!cur) break;
           /* 与 NowView 的心形按钮共用同一个入口（探票 + 落收藏 + 按需出队），不在此重复实现 */
           const res = toggleTrackFavorite(cur);
           if (!res) break;

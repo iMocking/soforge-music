@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderApp, resetPlayerStore } from '../test/utils';
-import { TRACKS } from '../data/music';
+import { TRACKS } from '../test/fixtures';
 import { AUDIO_ELEMENT_ID, audioEngine } from '../lib/audioEngine';
 import { toLocalTrack } from '../lib/trackBridge';
 import { resetAudioLevels } from './useAudioLevels';

@@ -18,6 +18,7 @@
  */
 
 import { audioSrcOf } from './audioAssets';
+import { bandEdgesHz } from './wave';
 
 export const AUDIO_ELEMENT_ID = 'soAudio';
 
@@ -169,7 +170,11 @@ function buildGraph(): void {
 
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 2048;
-    analyser.smoothingTimeConstant = 0.78;
+    /* smoothingTimeConstant 是「上一批数据的权重」：0.78 时按 60fps 每帧读一次，
+       阶跃要走 10 帧（≈165ms）才到目标的 90%，底鼓起振被滤成「一直挺响」。
+       降到 0.6 后 5 帧（≈85ms）到位，瞬态留给上层，观感上的抖动由 useAudioLevels
+       自己的 attack/release 收住——eq 三条也一起受益，不会额外抖。 */
+    analyser.smoothingTimeConstant = 0.6;
     try {
       analyser.minDecibels = -85;
       analyser.maxDecibels = -10;
@@ -599,6 +604,58 @@ export function readLevels(): AudioLevels {
   };
 }
 
+/* ------------------------------------------------------------------ 频谱 */
+
+/**
+ * 斜率补偿基准与强度。这里的 (f/1k)^0.25 **不是**为了让频谱「看起来平」（那是
+ * `useAudioLevels` 每档自校准该管的事），只为把低频档从 `getByteFrequencyData` 的
+ * 饱和区拉出来：底鼓常年顶着 maxDecibels 时读数恒为 1，动态被不可逆地削掉，
+ * 后面再怎么归一都救不回来。实测补偿后低频档落在 0.27–0.34、高频档 0.34–0.67。
+ */
+const TILT_REF_HZ = 1000;
+const TILT_EXP = 0.25;
+/** 低频端不因补偿而反噬（30Hz 档的中心 ≈ 35Hz，0.43× 已足够把底鼓从饱和区拉回来） */
+const TILT_MAX = 2.2;
+
+function tiltOf(hz: number): number {
+  if (!(hz > 0)) return 1;
+  return Math.min(TILT_MAX, Math.pow(hz / TILT_REF_HZ, TILT_EXP));
+}
+
+/**
+ * 对数分带的实时频谱能量（写进 out[0..n-1]，值域 0..1），供波形竖条的逐条律动使用。
+ *
+ * 与 readLevels 的三条宽带是两件事：`rms` 在响度归一化的成品里几乎不变（这正是
+ * 「整排竖条看着不动」的主因），节奏信息住在**各频带各自的相对起伏**里，
+ * 量纲换算与动态拉伸由 `useAudioLevels.computeWaveBands` 负责。
+ *
+ *  - 分带边界取 `wave.ts` 的 bandEdgesHz，与界面 `--lvl-b*` 通道同一份真源；
+ *  - 每带乘 (f/1k)^0.25 的斜率补偿，夹在 TILT_MAX 内（理由见 tiltOf 上方注释）；
+ *  - 无 analyser / 读失败返回 false 且**不写 out**，由调用方决定回落哪一路。
+ */
+export function readSpectrum(out: Float32Array): boolean {
+  const analyser = analyserNode;
+  if (!analyser || !freqData || !ctx || out.length === 0) return false;
+  const bins = freqData.length;
+  if (bins === 0) return false;
+  try {
+    analyser.getByteFrequencyData(freqData);
+  } catch (err) {
+    warn('[soforge] 频谱读取失败：', err);
+    return false;
+  }
+  const nyquist = (ctx.sampleRate || 48000) / 2;
+  for (let b = 0; b < out.length; b++) {
+    const [f0, f1] = bandEdgesHz(b, out.length);
+    const from = Math.min(bins - 1, Math.max(0, Math.floor((f0 / nyquist) * bins)));
+    const to = Math.min(bins, Math.max(from + 1, Math.ceil((f1 / nyquist) * bins)));
+    let sum = 0;
+    for (let i = from; i < to; i++) sum += freqData[i];
+    out[b] = clamp01((sum / (to - from) / 255) * tiltOf(Math.sqrt(f0 * f1)));
+  }
+  return true;
+}
+
 /* ------------------------------------------------------------------ 复位 */
 
 /** 全量复位（仅测试与热更新用）：断开手势、丢弃上下文、清掉所有模块级标记 */
@@ -643,6 +700,7 @@ export const audioEngine = {
   setMuted,
   isMuted,
   readLevels,
+  readSpectrum,
   hasAnalyser,
   getDuration,
   getCurrentTime,

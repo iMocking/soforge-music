@@ -1,0 +1,124 @@
+/* ==========================================================================
+   SOFORGE MUSIC · 频谱可视化（Canvas 2D）挂载层
+   这一层只负责「画布摆在哪、多大、什么时候存在」；颜色与律动全在
+   scripts/viz.js 里按令牌解析——canvas 不吃 var()，所以样式表里没有 --viz-* 色值，
+   避免同一批强调色在 JS 与 CSS 各写一份（tokens.css 两份副本已经够难同步了）。
+   ========================================================================== */
+
+.viz { position: relative; min-height: 0; }
+.viz canvas { display: block; width: 100%; height: 100%; }
+.viz__audio { display: none; }
+
+/* 三个挂载位默认都不存在，data-viz 选中谁才出现谁 */
+.viz--stage, .viz--now, .viz--dock { display: none; }
+html[data-viz="stage"] .viz--stage,
+html[data-viz="now"]   .viz--now,
+html[data-viz="dock"]  .viz--dock { display: block; }
+
+/* ---------- 舞台：铺满背景层，压在网格/颗粒之上、内容之下 ---------- */
+.viz--stage {
+  position: absolute; inset: 0; pointer-events: none;
+  opacity: .62; mix-blend-mode: screen;
+}
+html[data-theme="linen"] .viz--stage { mix-blend-mode: multiply; opacity: .34; }
+
+/* ---------- 现在视图：频谱就是音浪那一行本身 ----------
+   画布放在 `.wave` / `.mwave` 里面、和 `.wave__bars` 做兄弟，于是高度、左右缩进、
+   窄档（player.css:505 把 `--wave-h` 改到 34px）全部由那一行自己给，这里只需要
+   一个和 `.wave__bars` 同高的块（`height: var(--wave-h)`，tokens.css:304 `:root` = 46px）。
+   content-box 仍然要：base.css 全局 border-box 会把父级的纵向留白算进 46px 里。 */
+.viz--now { box-sizing: content-box; height: var(--wave-h); }
+.viz--now canvas { border-radius: var(--r-lg); }
+
+/* ---------- Dock：传输区上方一条窄频谱（实验对照挂载位，不占音浪行） ---------- */
+.viz--dock { height: 44px; padding: var(--sp-2) var(--sp-5) 0; }
+
+/* fx 关掉时炫彩层一并消失（与 tokens.css 的 html[data-fx="off"] 同一条闸） */
+html[data-fx="off"] .viz { display: none; }
+/* 频谱接管这一行的那一刻，CSS 那排静态柱让位；反过来画布没起来（挂载位=off、
+   降级到停画、fx 关）时静态柱回来顶着，这一行始终看得见律动与已播底色
+   （seek 不在这一行，在右栏那根进度线 `.slider--seek`，见 player.css）。
+   波浪线形态由同一块画布画那条贴地脊线（scripts/viz.js 的 drawRidge），于是让位的是
+   `.wave__line` 那条 SVG；两条闸都只认 data-viz-live，画布没起来时 SVG 线自动回来顶着
+   （那一版仍会画静止包络，只是律动回落到 SVG 自己的合成电平）。
+   特异性 (0,3,1) 稳压 player.css:223 的 `html[data-wave="line"] .wave__line` (0,2,1)。 */
+html[data-viz="now"][data-viz-live="1"] .wave__bars { display: none; }
+html[data-viz="now"][data-viz-live="1"] .wave__line { display: none; }
+@media (max-width: 720px) {
+  .viz--dock { height: 34px; }
+}
+
+/* ---------- 手机页（mobile.html）：同一套规则，只是圆角跟着机身收一档 ----------
+   画布在 `.mwave` 里，`--wave-h: 40px`（mobile.css:291）与 `padding: var(--sp-2) 0 0`
+   都由那一行自己给，所以不需要桌面那套 clamp 缩进——实测机身 358px 宽、58 根，
+   与音浪行逐像素一致。 */
+.mapp .viz--now canvas { border-radius: var(--r-sm); }
+
+/* ==========================================================================
+   实验台面板：设计稿专用，不落码到 apps/web
+   ========================================================================== */
+.viz-lab {
+  position: fixed; z-index: 46; left: var(--sp-4); bottom: var(--sp-4);
+  display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2);
+  font-size: var(--fs-12);
+}
+.viz-lab__chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 30px; padding: 0 var(--sp-3); border-radius: var(--r-full);
+  border: 1px solid var(--line-strong); background: var(--surface-2); color: var(--text-2);
+  cursor: pointer; transition: color var(--d-fast) var(--ease-soft), border-color var(--d-fast) var(--ease-soft);
+}
+.viz-lab__chip::before {
+  content: ""; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--text-3); box-shadow: 0 0 0 3px transparent;
+}
+.viz-lab__chip.is-on::before { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-wash); }
+.viz-lab__chip:hover { color: var(--text); border-color: var(--accent-line); }
+.viz-lab__chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.viz-lab__body {
+  width: min(392px, calc(100vw - 2 * var(--sp-4)));
+  max-height: min(64vh, 520px); overflow: auto;
+  display: flex; flex-direction: column; gap: var(--sp-3);
+  padding: var(--sp-4); border-radius: var(--r-xl);
+  border: 1px solid var(--line-strong); background: var(--surface-2);
+  box-shadow: var(--shadow-2); color: var(--text-2);
+}
+.viz-lab__row { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
+.viz-lab__row > span { color: var(--text-3); min-width: 3em; }
+.viz-lab__src { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.viz-lab__src input[type=url] {
+  flex: 1 1 132px; min-width: 0; height: 28px; padding: 0 var(--sp-2);
+  border-radius: var(--r-md); border: 1px solid var(--line-strong);
+  background: var(--surface-1); color: var(--text); font-size: var(--fs-12);
+}
+.viz-lab__file {
+  display: inline-flex; align-items: center; height: 28px; padding: 0 var(--sp-3);
+  border-radius: var(--r-full); border: 1px dashed var(--line-strong); color: var(--text-2); cursor: pointer;
+}
+.viz-lab__file input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.viz-lab button, .viz-lab .seg button {
+  height: 28px; padding: 0 10px; border-radius: var(--r-full);
+  border: 1px solid var(--line-strong); background: var(--surface-1); color: var(--text-2);
+  font-size: var(--fs-12); cursor: pointer;
+  transition: background var(--d-fast) var(--ease-soft), color var(--d-fast) var(--ease-soft);
+}
+.viz-lab button:hover { color: var(--text); }
+.viz-lab button.is-on { background: var(--accent-wash); color: var(--accent-text); border-color: var(--accent-line); }
+.viz-lab button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.viz-lab__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2) var(--sp-4); }
+.viz-lab__p { display: grid; grid-template-columns: 4.6em 1fr 2.6em; align-items: center; gap: var(--sp-2); }
+.viz-lab__p span { color: var(--text-3); }
+.viz-lab__p b { color: var(--text-2); font-variant-numeric: tabular-nums; text-align: right; font-weight: 500; }
+.viz-lab__p input[type=range] { width: 100%; accent-color: var(--accent); }
+.viz-lab__note { color: var(--text-3); line-height: 1.55; }
+.viz-lab__stats {
+  margin: 0; padding: var(--sp-2) var(--sp-3); border-radius: var(--r-md);
+  background: var(--surface-1); color: var(--text-3);
+  font: 500 11px/1.7 var(--f-mono); white-space: pre-wrap;
+}
+@media (max-width: 560px) {
+  .viz-lab { left: var(--sp-3); right: var(--sp-3); bottom: var(--sp-3); align-items: stretch; }
+  .viz-lab__body { width: auto; max-height: 52vh; }
+  .viz-lab__grid { grid-template-columns: minmax(0, 1fr); }
+}

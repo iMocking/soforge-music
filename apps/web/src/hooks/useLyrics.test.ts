@@ -1,6 +1,7 @@
 import { renderHook, waitFor, act } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { TRACKS, type Track } from '../data/music';
+import type { Track } from '../data/music';
+import { TRACKS } from '../test/fixtures';
 import type { ApiTrack } from '../lib/api';
 import { toLocalTrack } from '../lib/trackBridge';
 import {

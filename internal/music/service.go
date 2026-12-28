@@ -192,7 +192,12 @@ func (s *Service) Search(ctx context.Context, q string, limit int) (*SearchRespo
 			merged = append(merged, t)
 		}
 	}
-	resp.Tracks = dedupe(merged, limit)
+	// 合并后的总量上限必须是「每源上限 × 启用源数」，不能拿每源上限当总上限：
+	// 那样排在 searchOrder 前面的源会把名额吃满，dedupe 装满即 break，后面的源一条都
+	// 进不来（实测 ?limit=3 两源各报 hits=3，返回的 3 条全是 audius，唯一带专辑名的
+	// itunes 被整体丢弃，聚合退化成单源）。拼接序保持源序不动，跨源同名仍由 dedupe
+	// 按「许可更干净的源在前」裁决。
+	resp.Tracks = dedupe(merged, limit*max(len(hits), 1))
 	if s.rdb != nil && ttl > 0 {
 		if err := s.rdb.RememberJSON(ctx, s.searchKey(q, limit), resp, ttl); err != nil {
 			s.log.Warn("搜索缓存写入失败", "err", err)

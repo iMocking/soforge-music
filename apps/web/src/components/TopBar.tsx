@@ -1,4 +1,5 @@
 import type { KeyboardEvent, RefObject } from 'react';
+import { AccountControl } from './AccountControl';
 import { Icon } from './Icon';
 import { usePlayerStore } from '../store/playerStore';
 import { themeName, type ViewId } from '../data/themes';
@@ -105,6 +106,7 @@ export function TopBar({ toast, onOpenSettings, settingsButtonRef }: TopBarProps
       >
         <Icon name="more" />
       </button>
+      <AccountControl onOpenSettings={onOpenSettings} />
     </header>
   );
 }

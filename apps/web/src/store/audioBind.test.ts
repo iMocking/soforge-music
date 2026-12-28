@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { TRACKS } from '../data/music';
+import { TRACKS } from '../test/fixtures';
 import { audioEngine } from '../lib/audioEngine';
 import { toLocalTrack, type RemoteTrack } from '../lib/trackBridge';
 import { API_BASE } from '../lib/api';

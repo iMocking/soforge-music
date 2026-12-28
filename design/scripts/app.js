@@ -248,11 +248,14 @@
   var waveEls = [];
   function buildWave() {
     var host = $('#waveBars');
-    var w = host.clientWidth || $('#wave').clientWidth || window.innerWidth;
+    /* 频谱接管这一行时 `.wave__bars` 是 display:none，clientWidth 恒 0；兜底要按容器的
+       **内容盒**算，直接取 clientWidth 会把 `.wave` 的左右内缩也算进条数（差 152px）。 */
+    var wcs = getComputedStyle($('#wave')), wr = $('#wave').clientWidth -
+      (parseFloat(wcs.paddingLeft) || 0) - (parseFloat(wcs.paddingRight) || 0);
+    var w = host.clientWidth || wr || window.innerWidth;
     var n = Math.max(56, Math.min(190, Math.round(w / 6.4)));
     var src = track().wave;
-    var seed = 0;
-    for (var c = 0; c < track().id.length; c++) seed += track().id.charCodeAt(c);
+    if (window.SM_VIZ) SM_VIZ.envelope(src);   /* 暂停时柱高回落到这条包络，而不是趴平 */
     host.innerHTML = '';
     waveEls = [];
     var frag = document.createDocumentFragment();
@@ -261,8 +264,6 @@
       var b = document.createElement('span');
       b.className = 'wave__bar';
       b.style.height = (16 + v * 84) + '%';
-      b.style.setProperty('--wd', Math.round(1050 + hash01(i, seed) * 1500) + 'ms');
-      b.style.setProperty('--wdl', -Math.round(hash01(i, seed + 7) * 2600) + 'ms');
       frag.appendChild(b);
       waveEls.push(b);
     }
@@ -270,19 +271,107 @@
     buildWaveLine(w, src);
     paintWave(true);
   }
-  /* 波浪线与竖条吃同一条包络：上下镜像，不闭合，避免首尾出现竖直封口 */
-  function buildWaveLine(w, src) {
-    var n = Math.max(40, Math.min(150, Math.round(w / 9)));
-    var top = [], bot = [];
+  /* ---------- 音浪形态二：波浪线 = 贴着基线的单侧脊线 ----------
+     参考图实测（1296×660 的底部波形带，逐列取亮度 >168 的像素）：648 个采样列里 387 列的
+     描边**下缘**恒落在同一条 y=88 上，69% 的列贴着这条地板起伏 ≤1px，其余是稀疏的圆头峰——
+     最高的那枚在 85% 宽度处，44px 高、上升 32px / 下降 40px 的不对称钟形；描边只有 1–2px，
+     上下各 1–2 行亮度就回到背景，既没有面积填充也没有宽光晕。
+     所以线形不是绕中轴的对称锯齿，而是「一条地板 + 向上起峰」；峰高按 `cut` 分成两段曲线
+     （阈值以下只给 10 单位缓坡，以上按 `env^1.35` 陡升），于是常见包络也读得出参考图那种
+     「大片平地 + 少数尖峰」的性格（连续的幂曲线会把整条线抬成鼓包）。
+     律动是**逐点**的：已播段那一条的第 i 点吃它所在位置那一档实时电平（档间连续插值，不留
+     12 段台阶），只改高度不改横坐标——x→时间 的 slider 语义仍然成立，拖到哪儿还是哪儿。
+     未播段那一条始终是**静态包络**（`#wavePathIdle` 只在建线时画一次）：它是你即将拖进去的那张地图。 */
+  var RIDGE = {
+    base: 92,       /* 基线（viewBox 100 高），与 #waveHeadBar 的 y2 同值 */
+    rest: 2,        /* 贴地那 1–2px 描边，静音也不塌成零 */
+    cut: 0.55,      /* 死区阈值：包络在它以下算「平地」，参考图 69% 的列就在这以下 */
+    dead: 10,       /* 阈值那一段只给 10 单位缓坡（量程的 15%），安静段落不至于趴成零 */
+    shape: 50,      /* 阈值以上的峰增益：cut→1 之间最多再抬 50 */
+    pow: 1.35,      /* 阈值以上走幂曲线，「很响」比「中等」高出一大截，峰才是稀疏的 */
+    max: 84,        /* 峰顶上限（含律动放大后夹取），留 8 单位给描边与光晕 */
+    liveMin: 0.86,  /* 电平归零时的缩放：静段略塌，但仍是读得出的脊 */
+    liveSpan: 0.62, /* 电平打满时多抬起来的那一截 */
+    beat: 5         /* 拍点给整条线的地基抬升（viewBox 单位） */
+  };
+  /* 位置 → 电平：连续插值而不是取整档，12 档在 110 个采样点上会露出台阶 */
+  function ridgeScale(i, n, bands) {
+    if (!bands) return 1;
+    var pos = n > 1 ? i / (n - 1) * (bands.length - 1) : 0;
+    var k = Math.floor(pos), f = pos - k, b1 = Math.min(bands.length - 1, k + 1);
+    return RIDGE.liveMin + RIDGE.liveSpan * (bands[k] + (bands[b1] - bands[k]) * f);
+  }
+  /* 包络 → 离基线多高：先按 cut 分成「缓坡 + 陡升」两段，再接 ±12% 抖动。
+     连续的 env^p 在常见包络（本稿数据均值约 0.48）上会把整条线抬成鼓包，读不出参考图那种
+     地板；阈值以下只留缓坡，地板才成立，而缓坡不归零是为了安静段落仍有可读的起伏。 */
+  function ridgeRelief(v) {
+    if (v <= RIDGE.cut) return (v / RIDGE.cut) * RIDGE.dead;
+    return RIDGE.dead + Math.pow((v - RIDGE.cut) / (1 - RIDGE.cut), RIDGE.pow) * RIDGE.shape;
+  }
+  function ridgePoints(n, src, seed, bands, lift) {
+    var pts = [];
     for (var i = 0; i < n; i++) {
-      var v = src[Math.floor(i / n * src.length)];
-      var x = i / (n - 1) * 1000, a = 7 + v * 41;
-      top.push([x, 50 - a]);
-      bot.push([x, 50 + a]);
+      var v = Math.min(1, Math.max(0, src[Math.floor(i / n * src.length)] || 0));
+      var jit = 1 + (hash01(i, seed) * 2 - 1) * 0.12;   /* ±12% 确定性抖动，避免机械等幅 */
+      var a = (RIDGE.rest + ridgeRelief(v) * jit) * ridgeScale(i, n, bands);
+      pts.push([i / (n - 1) * 1000, RIDGE.base - Math.min(RIDGE.max, a) - (lift || 0)]);
     }
-    var d = smoothPath(top) + ' ' + smoothPath(bot.reverse());
-    $('#wavePathIdle').setAttribute('d', d);
-    $('#wavePathPlay').setAttribute('d', d);
+    return pts;
+  }
+  /* 采样点横等距，播放头 y 在相邻两点间线性内插（落码走同一条贝塞尔的解析求值） */
+  function ridgeYAt(pts, ratio) {
+    if (!pts.length) return RIDGE.base;
+    var pos = Math.max(0, Math.min(1, ratio)) * (pts.length - 1);
+    var i = Math.floor(pos), f = pos - i, b = Math.min(pts.length - 1, i + 1);
+    return pts[i][1] + (pts[b][1] - pts[i][1]) * f;
+  }
+  /* 设计稿没有真音频：这一路合成电平只服务波浪线的律动演示，形状与落码的
+     `hooks/useAudioLevels` 同构（低频吃拍点、高频吃四成），落码由真频谱顶上。 */
+  var RIDGE_BANDS = 12;
+  function ridgeLevels(t) {
+    var spb = 60 / 96, bp = (t / spb) % 1;
+    var kick = Math.pow(1 - Math.min(1, bp / 0.34), 2.6);
+    var swell = 0.5 + 0.5 * Math.sin(t * 0.55);   /* 段落起伏：主歌收敛 / 副歌铺开 */
+    var out = [];
+    for (var b = 0; b < RIDGE_BANDS; b++) {
+      var w = 0.4 + 0.6 * (1 - b / (RIDGE_BANDS - 1));
+      out.push(Math.max(0, Math.min(1, 0.26 + 0.46 * swell * w + kick * w * 0.66 + 0.1 * Math.sin(t * 2.1 + b * 0.9))));
+    }
+    return out;
+  }
+  var ridgeN = 0, ridgeSeed = 0, ridgeStatic = true;
+  function buildWaveLine(w, src) {
+    ridgeN = Math.max(40, Math.min(150, Math.round(w / 9)));
+    ridgeSeed = ridgeSeedOf();
+    if (!src || !src.length) return;
+    /* 未播层＝静态地图，只在建线时画一次；已播层由 paintWaveRidge 逐帧顶上 */
+    $('#wavePathIdle').setAttribute('d', smoothPath(ridgePoints(ridgeN, src, ridgeSeed, null, 0)));
+    ridgeStatic = false;
+    paintWaveLine(null, 0);
+  }
+  function ridgeSeedOf() {
+    var id = String(track().id || ''), seed = 0;
+    for (var c = 0; c < id.length; c++) seed += id.charCodeAt(c);
+    return seed;
+  }
+  /* bands 传 null 即退回静态包络：暂停、`data-motion="off"`、首帧之前都是这一态 */
+  function paintWaveLine(bands, lift) {
+    var t = track(), src = t.wave;
+    if (!ridgeN || !src || !src.length) return;
+    var play = ridgePoints(ridgeN, src, ridgeSeed, bands, lift);
+    $('#wavePathPlay').setAttribute('d', smoothPath(play));
+    $('#waveHead').setAttribute('cy', ridgeYAt(play, t.dur ? state.time / t.dur : 0).toFixed(1));
+  }
+  function paintWaveRidge(t) {
+    if (state.wave !== 'line' || state.motion) return;   /* 减少动画：留在最后一帧，不再重画 */
+    /* 画布已用 AnalyserNode 真读数接管这一行（viz.css 把 .wave__line 藏了），
+       这条吃 96bpm 合成电平的 SVG 就停在最后一帧，不再逐帧白烧一次路径。 */
+    var vd = document.documentElement.dataset;
+    if (vd.viz === 'now' && vd.vizLive === '1') return;
+    if (!state.playing) { if (!ridgeStatic) { paintWaveLine(null, 0); ridgeStatic = true; } return; }
+    ridgeStatic = false;
+    var spb = 60 / 96;
+    paintWaveLine(ridgeLevels(t), Math.pow(1 - Math.min(1, (t % spb) / spb), 2.6) * RIDGE.beat);
   }
   var lastPlayed = -1, lastLineX = -1;
   function paintWave(force) {
@@ -290,6 +379,7 @@
     var ratio = t.dur ? state.time / t.dur : 0;
     var lx = ratio * 1000;
     if (force || Math.abs(lx - lastLineX) > 0.6) {
+      if (window.SM_VIZ) SM_VIZ.progress(ratio);   /* 频谱柱的已播/未播分界跟着同一根播放头走 */
       $('#waveClipRect').setAttribute('width', lx.toFixed(1));
       $('#waveHead').setAttribute('cx', lx.toFixed(1));
       $('#waveHeadBar').setAttribute('x1', lx.toFixed(1));
@@ -316,45 +406,69 @@
           state.wave === 'line' ? 'i-wave-line' : 'i-waveform');
   }
 
+  /* 音浪行只剩形态开关：拖拽与键盘 seek 都在下面的进度线上（#seekLine） */
   function bindWave() {
-    var wave = $('#wave'), tip = $('#waveTip');
-    var dragging = false;
-    /* 波浪线形态下 .wave__bars 是 display:none（rect 恒为 0），反之同理，
-       所以比例只能按容器内容盒算；容器带左右内边距，需一并扣掉。 */
-    function box() {
-      var cs = getComputedStyle(wave), r = wave.getBoundingClientRect();
-      var pl = parseFloat(cs.paddingLeft) || 0, pr = parseFloat(cs.paddingRight) || 0;
-      return { off: pl, w: Math.max(1, wave.clientWidth - pl - pr), left: r.left + pl };
-    }
-    function ratioFrom(ev) {
-      var b = box();
-      return Math.max(0, Math.min(1, ((ev.clientX || 0) - b.left) / b.w));
-    }
-    function grab(el, ev) { try { el.setPointerCapture(ev.pointerId); } catch (e) { /* 合成指针不可捕获时忽略 */ } }
-    wave.addEventListener('pointermove', function (ev) {
-      var q = ratioFrom(ev), b = box();
-      tip.style.left = (b.off + q * b.w) + 'px';
-      tip.textContent = mmss(q * track().dur);
-      if (dragging) seek(q * track().dur);
-    });
-    wave.addEventListener('pointerdown', function (ev) {
-      dragging = true; seek(ratioFrom(ev) * track().dur); grab(wave, ev);
-    });
-    wave.addEventListener('pointerup', function () { dragging = false; });
-    wave.addEventListener('pointercancel', function () { dragging = false; });
-    wave.addEventListener('keydown', function (ev) {
-      var step = ev.shiftKey ? 30 : 5;
-      if (ev.key === 'ArrowLeft') { seek(state.time - step); ev.preventDefault(); }
-      if (ev.key === 'ArrowRight') { seek(state.time + step); ev.preventDefault(); }
-      if (ev.key === 'Home') { seek(0); ev.preventDefault(); }
-      if (ev.key === 'End') { seek(track().dur - 1); ev.preventDefault(); }
-    });
     $('#btnWaveToggle').addEventListener('click', function () {
       setWave(state.wave === 'bars' ? 'line' : 'bars');
     });
     $$('.seg [data-wave]').forEach(function (b) {
       b.addEventListener('click', function () { setWave(b.dataset.wave); });
     });
+  }
+
+  /* ---------------------------- 进度线 ----------------------------
+     这一根线原本只是右栏底部的一条装饰性分隔线。音浪行改成纯律动（只留已播/未播底色）
+     之后，seek 的命中区搬到这里，形制复用 base.css 的 .slider 基元。
+     比例直接按 .slider__rail 的盒算：进度线不带内边距，轨道宽度就是命中宽度，
+     不像音浪行那样要扣容器的左右内缩。 */
+  function bindSeek() {
+    var line = $('#seekLine'), rail = $('.slider__rail', line), tip = $('#seekTip');
+    var dragging = false;
+    function ratioFrom(ev) {
+      var r = rail.getBoundingClientRect();
+      return Math.max(0, Math.min(1, ((ev.clientX || 0) - r.left) / Math.max(1, r.width)));
+    }
+    function grab(ev) { try { line.setPointerCapture(ev.pointerId); } catch (e) { /* 合成指针不可捕获时忽略 */ } }
+    line.addEventListener('pointermove', function (ev) {
+      var q = ratioFrom(ev);
+      tip.style.left = (q * 100) + '%';
+      tip.textContent = mmss(q * track().dur);
+      if (dragging) seek(q * track().dur);
+    });
+    line.addEventListener('pointerdown', function (ev) {
+      dragging = true; seek(ratioFrom(ev) * track().dur); grab(ev);
+    });
+    line.addEventListener('pointerup', function () { dragging = false; });
+    line.addEventListener('pointercancel', function () { dragging = false; });
+    line.addEventListener('keydown', function (ev) {
+      /* 步进口径沿用音浪行原来的那套：←/→ 5 秒（Shift 30 秒），↑/↓ 固定 5 秒，Home/End 到两端 */
+      var step = ev.shiftKey ? 30 : 5;
+      if (ev.key === 'ArrowLeft') { seek(state.time - step); ev.preventDefault(); }
+      if (ev.key === 'ArrowRight') { seek(state.time + step); ev.preventDefault(); }
+      if (ev.key === 'ArrowUp') { seek(state.time + 5); ev.preventDefault(); }
+      if (ev.key === 'ArrowDown') { seek(state.time - 5); ev.preventDefault(); }
+      if (ev.key === 'Home') { seek(0); ev.preventDefault(); }
+      if (ev.key === 'End') { seek(track().dur - 1); ev.preventDefault(); }
+    });
+  }
+
+  /* 进度线的三件事：填充与滑块位置（--p）、aria 读数、气泡。
+     气泡只在键盘聚焦时跟播放头走——指针悬停时它归 pointermove 管，
+     这里再写一次会把用户正指着的那个位置顶掉。 */
+  function syncSeek() {
+    var line = $('#seekLine');
+    if (!line) return;
+    var t = track();
+    var r = t.dur ? Math.max(0, Math.min(1, state.time / t.dur)) : 0;
+    line.style.setProperty('--p', (r * 100).toFixed(2) + '%');
+    line.setAttribute('aria-valuemax', t.dur);
+    line.setAttribute('aria-valuenow', Math.floor(state.time));
+    line.setAttribute('aria-valuetext', mmss(state.time) + ' / ' + mmss(t.dur));
+    if (document.activeElement === line) {
+      var tip = $('#seekTip');
+      tip.style.left = (r * 100) + '%';
+      tip.textContent = mmss(state.time);
+    }
   }
 
   /* ---------------------------- 歌词 ---------------------------- */
@@ -461,7 +575,7 @@
     $('#specRate').textContent = t.spec.rate;
     $('#bitDepth').textContent = t.spec.bits + 'bit / ' + t.spec.rate;
     $('#tRem').textContent = '-' + mmss(t.dur - state.time);
-    $('#wave').setAttribute('aria-valuemax', t.dur);
+    syncSeek();   /* 进度线的 aria-valuemax 随曲目时长走 */
 
     /* 音质标签 */
     var tags = [
@@ -1721,8 +1835,7 @@
     syncLyric(true);
     $('#tCur').textContent = mmss(state.time);
     $('#tRem').textContent = '-' + mmss(t.dur - state.time);
-    $('#wave').setAttribute('aria-valuenow', Math.floor(state.time));
-    $('#wave').setAttribute('aria-valuetext', mmss(state.time) + ' / ' + mmss(t.dur));
+    syncSeek();
   }
 
   function next(auto) {
@@ -2042,16 +2155,19 @@
           var r = state.time / t.dur;
           $('#btnPlay').style.setProperty('--p', r);
           $('#mbProg').style.width = (r * 100) + '%';
-          $('#wave').setAttribute('aria-valuenow', Math.floor(state.time));
+          syncSeek();
         }
       }
     }
+    /* 波浪线的律动只能逐帧重画 `d`（竖条那一路走 CSS 变量），所以挂在同一个 rAF 上 */
+    paintWaveRidge(ts / 1000);
     requestAnimationFrame(loop);
   }
 
   /* ---------------------------- 事件绑定 ---------------------------- */
   function bind() {
     bindWave();
+    bindSeek();
     bindAccount();
     bindPlaylistUI();
     $('#btnPlay').addEventListener('click', togglePlay);

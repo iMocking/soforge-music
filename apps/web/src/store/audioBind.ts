@@ -3,7 +3,7 @@
  *
  * 为什么单独一个文件：装载动作本身归 `hooks/usePlayerClock.ts`（全站唯一时钟，
  * 见它 121-160 行的装载契约），这里只回答两个问题——
- *  1. **这一首的音源地址是什么**：本地演示曲目用构建期 mp3（`audioSrcOf`，由时钟自己走），
+ *  1. **这一首的音源地址是什么**：非远端曲目走可选本地资产（`audioSrcOf`，由时钟自己走），
  *     远端曲目用后端同源取流地址 `remote.stream`（`/api/v1/tracks/:id/stream?source=`），
  *     浏览器按 `X-Stream-Mode` 自己跟随 302 或吃 200 转发，前端不需要区分三种出口。
  *  2. **`crossOrigin` 有没有在装载之前写好**：`createMediaElementSource` 一旦接上 WebAudio 图谱，
@@ -12,7 +12,7 @@
  *     `node.load()` 之前。`App.tsx` 里的 `<audio id="soAudio">` 没有写这个属性，
  *     所以远端装载前由这里补一次（幂等）。
  *
- * 只对远端曲目动手：本地曲目一律直接返回 `reason:'local'`，绝不与既有的资产装载抢方向。
+ * 只对远端曲目动手：非远端曲目一律直接返回 `reason:'local'`，绝不与既有的资产装载抢方向。
  */
 
 import { remoteOf, type RemoteTrack } from '../lib/trackBridge';
@@ -41,7 +41,7 @@ export function primeStreamCORS(): boolean {
   return true;
 }
 
-/** 这条曲目的取流地址与引擎键；本地演示曲目回 null（它走构建期 mp3，不归这里管） */
+/** 这条曲目的取流地址与引擎键；非远端曲目回 null（它走可选本地资产，不归这里管） */
 export function streamSourceOf(track: Track | undefined | null): { id: string; src: string } | null {
   if (!track) return null;
   const meta = remoteOf(track) as RemoteTrack['remote'] | undefined;

@@ -1,5 +1,6 @@
 import { useEffect, useRef, type MouseEvent } from 'react';
 import { Icon } from './Icon';
+import { SeekLine } from './SeekLine';
 import { VinylDisc } from './VinylDisc';
 import { lyricIndexAt, pad2, previewLyricState } from '../lib/format';
 import { PLAYS_PLACEHOLDER, albumFaceOf, qualityTagOf, remoteOf } from '../lib/trackBridge';
@@ -25,27 +26,20 @@ function viaOf(source: string): string {
 
 export function NowView({ toast }: { toast: ToastFn }) {
   const track = usePlayerStore(selectCurrentTrack);
-  /* 远端曲目不能再走 data/music 的 albumOf：它查不到就悄悄回落到《万妖图录》，
-     整条远端列表会戴同一张封面（见 lib/trackBridge.ts 的 albumFaceOf 注释与 trackBridge.test.ts:147） */
-  const album = albumFaceOf(track);
+  /* 专辑面孔一律走 albumFaceOf：远端用 source:id 推导，非远端用专辑名+歌手推导中性面孔，
+     不再回落到任何固定专辑或固定封面 */
+  const album = track ? albumFaceOf(track) : null;
+  const trackId = track?.id ?? '';
   const idx = usePlayerStore((s) => s.idx);
   const orderLen = usePlayerStore((s) => s.order.length);
   const playing = usePlayerStore((s) => s.playing);
   const photo = usePlayerStore((s) => s.photo);
   const showLyric = usePlayerStore((s) => s.showLyric);
-  /* 收藏的唯一真源是 playlistStore 的 favorites 表（key === track.id：本地是 t1..t8，远端是 source:id）。
-     本地演示曲目的 track.liked 只是设计稿初始装饰，不再当状态用 */
-  const liked = usePlaylistStore((s) => !!s.favorites[track.id]);
-  const favStatus = usePlaylistStore((s) => favoriteStatusText(s, track.id));
-  const active = usePlayerStore((s) => {
-    const t = s.order[s.idx];
-    void t;
-    return 0;
-  });
-  void active;
-
+  /* 收藏的唯一真源是 playlistStore 的 favorites 表（key === track.id：非远端是本地 id，远端是 source:id） */
+  const liked = usePlaylistStore((s) => !!trackId && !!s.favorites[trackId]);
+  const favStatus = usePlaylistStore((s) => (trackId ? favoriteStatusText(s, trackId) : ''));
   const setView = usePlayerStore((s) => s.setView);
-  const activeLine = usePlayerStore((s) => lyricIndexAt(selectCurrentTrack(s).lyrics, s.time));
+  const activeLine = usePlayerStore((s) => lyricIndexAt(selectCurrentTrack(s)?.lyrics ?? [], s.time));
 
   const hostRef = useRef<HTMLDivElement>(null);
   const innerRef = useRef<HTMLDivElement>(null);
@@ -63,10 +57,11 @@ export function NowView({ toast }: { toast: ToastFn }) {
     center();
     window.addEventListener('resize', center);
     return () => window.removeEventListener('resize', center);
-  }, [activeLine, showLyric, track.id]);
+  }, [activeLine, showLyric, trackId]);
 
   /* 游客也能点：本地立刻落收藏（红心 + 「仅本机」文案），出队由 favoritesSeed 的入口决定发不发请求 */
   const onLike = () => {
+    if (!track) return;
     const res = toggleTrackFavorite(track);
     if (!res) return;
     toast(res.liked ? `已收藏 ${track.title} · ${res.status}` : '已取消收藏', 'heart');
@@ -77,13 +72,26 @@ export function NowView({ toast }: { toast: ToastFn }) {
     toast(msg);
   };
 
+  if (!track || !album) {
+    return (
+      <div className="np np--empty">
+        <div className="np__title-block">
+          <h1 className="np__title" id="npTitle">
+            没有正在播放的曲目
+          </h1>
+          <p className="np__artist">曲库加载后选择一首歌开始播放</p>
+        </div>
+      </div>
+    );
+  }
+
   const hiRes = track.spec.bits >= 24;
   const quality = qualityTagOf(track);
   /* 试听片段：后端只给 30s 左右，下载出去的是残条，文案必须说实话 */
   const previewOnly = remoteOf(track)?.api.previewOnly === true;
   const remote = remoteOf(track);
   /* 许可署名（Open Music License 要求「署名 + 回链」，后端已把 attribution/detailUrl 送到桥接层，
-     界面不画出来等于在我们这一侧把授权链断掉）。本地演示集没有 remote 元数据 ⇒ 这枚芯片不出现。
+     界面不画出来等于在我们这一侧把授权链断掉）。非远端曲目没有 remote 元数据 ⇒ 这枚芯片不出现。
      detailUrl 只认 http(s)：脏响应里的 javascript: 之类一律降级为纯文本，不渲染坏链接。 */
   const attribution = (remote?.api.attribution ?? '').trim();
   const detailUrl = httpUrlOf(remote?.api.detailUrl);
@@ -242,6 +250,10 @@ export function NowView({ toast }: { toast: ToastFn }) {
             ))}
           </div>
         </div>
+
+        {/* 进度线：这里原本是 .np__right-foot 的一条 border-top（纯装饰）。音浪行不再兼做
+            进度条之后，seek 的命中区搬上来——见 components/SeekLine.tsx */}
+        <SeekLine />
 
         <div className="np__right-foot">
           <button className="link-btn" type="button" data-goto="lyrics" onClick={() => setView('lyrics')}>

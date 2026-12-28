@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { TRACKS } from '../data/music';
+import { TRACKS } from '../test/fixtures';
 import { API_BASE, FAVORITES_PATH, clearToken, setToken, type ApiTrack, type ApiTrackRow } from './api';
 import { classifySyncError } from './favoritesSync';
 import {

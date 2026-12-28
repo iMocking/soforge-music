@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware';
-import { TRACKS, type Track } from '../data/music';
+import type { Track } from '../data/music';
 import { fetchTrending, type ApiTrack } from '../lib/api';
 import {
   backoffMsOf,
@@ -38,8 +38,8 @@ const BLUR_MIGRATED_FROM = 2;
  */
 export const PERSIST_VERSION = 3;
 
-/** 曲库真源来自哪里：本地设计稿演示集，还是后端列表 */
-export type CatalogKind = 'local' | 'remote';
+/** 曲库真源：尚未加载（空）、测试/本地夹具、或后端列表 */
+export type CatalogKind = 'empty' | 'local' | 'remote';
 export type CatalogStatus = 'idle' | 'loading' | 'ready' | 'error';
 
 /** 后端 /trending 一次会回上百条（上游未必理会 limit），列表侧的默认截断长度 */
@@ -57,9 +57,9 @@ const LEGACY_LIKED_CAP = 512;
 export interface PlayerDataState {
   view: ViewId;
   /**
-   * 当前曲库真源（唯一）。初值是本地设计稿演示集 `TRACKS`，`loadCatalog()` 成功后换成
-   * 后端映射出来的远端曲目。所有派生（`currentTrackOf` / `order` 长度 / 收藏初值）都只读它，
-   * 不再直接引用模块级 `TRACKS`——后端缺席时它就是降级态，界面照常可用。
+   * 当前曲库真源（唯一）。生产初始为空数组，`loadCatalog()` 成功后换成后端映射出来的
+   * 远端曲目；后端缺席时保持空曲库与诚实空态，不再回落任何本地 mock 曲目。
+   * 所有派生（`currentTrackOf` / `order` 长度 / 收藏初值）都只读它。
    */
   tracks: Track[];
   catalogKind: CatalogKind;
@@ -79,9 +79,9 @@ export interface PlayerDataState {
   legacyLiked: string[];
   /**
    * 待恢复的曲目身份（内存态，**不落盘**）。
-   * 来源：存档里的 `currentId` 在重水合那一刻还可能找不到——真源仍是本地演示集，远端曲目要等
+   * 来源：存档里的 `currentId` 在重水合那一刻还没进表（初始曲库为空），远端曲目要等
    * `loadCatalog()` 才进表。把这个键留到这里，列表落地时由 `setTracks` 按身份续上同一首歌；
-   * 找不到就诚实回到 0。一次性消费（任何一次成功的 `setTracks` 都会清掉它），
+   * 找不到就诚实回到 0。一次性消费（任何一次非空 `setTracks` 都会清掉它），
    * 之后所有落盘的 `currentId` 都反映用户真实在播的曲目，不会反过来劫持手动切歌。
    */
   resumeId: string;
@@ -112,9 +112,24 @@ export interface PlayerDataState {
   replayNonce: number;
   /** 来自 <audio>.duration 的真实秒数；0 表示还没拿到，回落 track.dur */
   realDur: number;
+  /**
+   * 队列是否已被「账号队列 / 手动入队结果」钉住（内存态、不落盘）。
+   * 置位后远端曲库刷新只更新曲目表，不重排/清空当前队列；退出登录也保留队列与这把锁。
+   */
+  queueLocked: boolean;
 }
 
 export type RemoveResult = 'removed' | 'last' | 'missing';
+
+/** 播放状态快照：随机/循环/播放暂停/进度/音量/静音，与 `/library/queue` 快照同口径 */
+export interface PlayerPlaybackState {
+  shuffle: boolean;
+  repeat: RepeatMode;
+  playing: boolean;
+  positionSeconds: number;
+  volume: number;
+  muted: boolean;
+}
 
 export interface LoadCatalogOptions {
   limit?: number;
@@ -127,7 +142,7 @@ export interface LoadCatalogOptions {
 
 export interface LoadCatalogResult {
   ok: boolean;
-  /** 本轮之后真正生效的曲目表——失败时仍是原来的（本地）表，不会被清空 */
+  /** 本轮之后真正生效的曲目表——失败时保持原来的表（初始空曲库仍为空），不会被清空 */
   tracks: Track[];
   /** 命中缓存或复用了在飞的请求 ⇒ 这一轮一个请求都没发 */
   reused: boolean;
@@ -140,9 +155,15 @@ export interface PlayerActions {
   setTracks: (list: Track[], kind?: CatalogKind) => void;
   loadCatalog: (opts?: LoadCatalogOptions) => Promise<LoadCatalogResult>;
   reloadCatalog: (opts?: Omit<LoadCatalogOptions, 'force'>) => Promise<LoadCatalogResult>;
-  /** 退回本地演示曲库（后端不可达时的显式出口，也让「降级态」可测） */
+  /** 显式清空曲库回到空态（不再回落本地演示曲目） */
   resetCatalog: () => void;
   playTrack: (track: Track) => void;
+  /**
+   * 整张专辑/合集播放（设计稿 `playList`）：用 `list` 替换队列（按 id 去重、保持传入顺序），
+   * 从 `startId` 对应项或第一首开始播；空列表是 no-op（不改变当前播放）。
+   * 不在 `tracks` 真源里的曲目会先并进真源，队列里存的是 `tracks` 下标。
+   */
+  playTracks: (list: Track[], startId?: string) => void;
   /** 追加到队尾但不切歌；返回是否真的新增了队列项 */
   queueTrack: (track: Track) => boolean;
   /**
@@ -185,6 +206,25 @@ export interface PlayerActions {
   sortQueueByQuality: () => void;
   removeFromQueue: (trackId: string) => RemoveResult;
   clearQueue: () => void;
+  /**
+   * 队列内拖动/键盘调位：把 `order` 第 `from` 项移到第 `to` 位（两者都是 `order` 下标）。
+   * 当前曲目身份保持不变（`idx` 跟着它走），不重载音频、不重置进度；越界或原地不动返回 false。
+   */
+  reorderQueue: (from: number, to: number) => boolean;
+  /**
+   * 用服务端队列整体替换本地队列（启动同步 / 冲突时服务端非空优先）：
+   * `list` 按服务端顺序给出本地曲目，`currentId` 是服务端当前曲目身份（null 取第一首）。
+   * 返回是否真的应用（空列表或身份不合法返回 false，调用方保留本地队列）。
+   */
+  hydrateQueue: (list: Track[], currentId: string | null) => boolean;
+  /**
+   * 用服务端快照应用播放状态（随机/循环/播放暂停/音量/静音/进度），不改动队列。
+   * `applyPosition:false` 用于服务端没有当前曲目（如空队列快照）时保留本机进度；
+   * 应用位置时会夹紧到当前曲目时长并推进 `seekNonce`，让时钟把音频元素 seek 过去。
+   */
+  hydratePlayback: (playback: PlayerPlaybackState, opts?: { applyPosition?: boolean }) => void;
+  /** 钉住当前队列：之后远端曲库刷新不再重排队列（空服务端上传本地队列后用） */
+  pinQueue: () => void;
 }
 
 export type PlayerState = PlayerDataState & PlayerActions;
@@ -226,23 +266,22 @@ export function legacyLikedKeys(raw: unknown, limit = LEGACY_LIKED_CAP): string[
 }
 
 /**
- * 读真源的统一口径。`tracks` 缺失/为空时回落到本地演示集：
- * 上层（含只传部分字段的调用点与坏存档）永远拿得到一个能播的列表，不会白屏。
+ * 读真源的统一口径。`tracks` 缺失时返回空数组（生产初始即空曲库），不回落任何 mock 曲目。
  */
 export function trackListOf(state: { tracks?: Track[] } | null | undefined): Track[] {
   const list = state?.tracks;
-  return Array.isArray(list) && list.length > 0 ? list : TRACKS;
+  return Array.isArray(list) ? list : [];
 }
 
-export function allTrackOrder(tracks: Track[] = TRACKS): number[] {
+export function allTrackOrder(tracks: Track[] = []): number[] {
   return tracks.map((_, i) => i);
 }
 
 export function createInitialData(): PlayerDataState {
   return {
     view: 'now',
-    tracks: TRACKS,
-    catalogKind: 'local',
+    tracks: [],
+    catalogKind: 'empty',
     catalogStatus: 'idle',
     catalogError: null,
     catalogSig: '',
@@ -251,10 +290,10 @@ export function createInitialData(): PlayerDataState {
     /* 一次性播种槽：merge 里从 raw.liked 填，取走即空，从不写回 localStorage */
     legacyLiked: [],
     resumeId: '',
-    order: allTrackOrder(),
+    order: [],
     idx: 0,
     time: 0,
-    playing: true,
+    playing: false,
     shuffle: false,
     repeat: 'all',
     volume: 72,
@@ -273,6 +312,7 @@ export function createInitialData(): PlayerDataState {
     seekNonce: 0,
     replayNonce: 0,
     realDur: 0,
+    queueLocked: false,
   };
 }
 
@@ -388,8 +428,8 @@ export function resolveIdx(raw: Record<string, unknown>, fallback: PlayerDataSta
 /**
  * persist 迁移：zustand 传入的是内层 state（不是 { state, version } 信封），版本号是第二个入参。
  * v1 → v2 只做一件事：把「从未调过滑杆」的旧默认虚化 64 换成海报态默认 8（用户主动调过的值原样保留）；
- * v2 → v3 把「本地 8 首里的第几个」翻译成曲目身份 `currentId`，这样曲库换成远端之后
- * 老存档仍然指向同一首歌，而不是静默错位到列表里的第 idx 首。
+ * v2 → v3 起存档以曲目身份 `currentId` 为准；本地演示曲目表已移除，因此旧 v2 的纯下标
+ * 不再能翻译成具体曲目身份，重水合时诚实回到空曲库第 0 位，等远端列表落地。
  *
  * 收藏退休（不升版本号）：`liked` / `favoriteRowIds` 从状态与 `partialize` 里删掉了，真源换成
  * `soforge-music-playlists-v1`。这里**故意保留** `state.liked` 原样往下传——它是 merge 里
@@ -403,8 +443,8 @@ export function migratePersisted(state: unknown, version: number): Partial<Playe
     next.blur = DEFAULT_BLUR;
   }
   if (version < PERSIST_VERSION && typeof next.currentId !== 'string') {
-    const legacy = typeof next.idx === 'number' && Number.isInteger(next.idx) ? TRACKS[next.idx] : undefined;
-    if (legacy) next.currentId = legacy.id;
+    /* 旧本地曲目表已删除，无法再把下标映射成曲目身份；保留 idx 交由空曲库夹紧 */
+    next.currentId = '';
   }
   return next;
 }
@@ -442,20 +482,22 @@ const safeStorage: StateStorage = {
   },
 };
 
-export function currentTrackOf(state: Pick<PlayerDataState, 'order' | 'idx' | 'tracks'>): Track {
+export function currentTrackOf(state: Pick<PlayerDataState, 'order' | 'idx' | 'tracks'>): Track | null {
   const list = trackListOf(state);
-  const trackIndex = state.order[state.idx];
-  return list[trackIndex] ?? list[state.order[0]] ?? list[0] ?? TRACKS[0];
+  const order = Array.isArray(state?.order) ? state.order : [];
+  if (!list.length || !order.length) return null;
+  const trackIndex = order[state.idx] ?? order[0];
+  return list[trackIndex] ?? list[order[0]] ?? list[0] ?? null;
 }
 
-export function selectCurrentTrack(state: PlayerState): Track {
+export function selectCurrentTrack(state: PlayerState): Track | null {
   return currentTrackOf(state);
 }
 
-/** 当前曲目的远端身份（`source:id`）；本地演示曲目回自己的裸 id */
+/** 当前曲目的远端身份（`source:id`）；非远端曲目回自己的裸 id，无曲目为空串 */
 export function currentTrackKeyOf(state: Pick<PlayerDataState, 'order' | 'idx' | 'tracks'>): string {
   const track = currentTrackOf(state);
-  return remoteOf(track)?.key ?? track.id;
+  return remoteOf(track)?.key ?? track?.id ?? '';
 }
 
 /**
@@ -465,7 +507,7 @@ export function currentTrackKeyOf(state: Pick<PlayerDataState, 'order' | 'idx' |
 export function playDurationOf(
   state: Pick<PlayerDataState, 'realDur' | 'order' | 'idx' | 'tracks'>,
 ): number {
-  return state.realDur > 0 ? state.realDur : currentTrackOf(state).dur;
+  return state.realDur > 0 ? state.realDur : (currentTrackOf(state)?.dur ?? 0);
 }
 
 interface NextResult {
@@ -479,6 +521,7 @@ interface NextResult {
 
 function computeNext(s: PlayerDataState, auto: boolean): NextResult {
   const len = s.order.length;
+  if (len === 0) return { idx: 0, time: 0, playing: false, trackEpoch: s.trackEpoch };
   if (len <= 1) {
     /* 队列只剩一首：单曲循环仍是原地重来，不抖 epoch */
     if (auto && s.repeat === 'one') return { idx: s.idx, time: 0, replay: true, trackEpoch: s.trackEpoch };
@@ -562,23 +605,86 @@ export const usePlayerStore = create<PlayerState>()(
         const next = (Array.isArray(list) ? list : []).filter(
           (t) => !!t && typeof t.id === 'string' && t.id.length > 0,
         );
-        /* 空列表不该把界面变成「没有曲目可放」：保留现状，只记下这次拿的是远端空结果 */
+        const s = get();
+        /* 空结果：远端刷新只更新真源，不保留过期队列；但被服务端/手动结果钉住的队列仍原样保留 */
         if (!next.length) {
-          set({ catalogKind: kind });
+          if (kind === 'remote' && s.queueLocked && s.order.length > 0 && s.tracks.length > 0) {
+            set({ catalogKind: kind });
+            return;
+          }
+          const had = s.tracks.length > 0 || s.order.length > 0;
+          set({
+            tracks: [],
+            catalogKind: kind,
+            order: [],
+            idx: 0,
+            time: 0,
+            realDur: 0,
+            playing: false,
+            queueLocked: false,
+            ...(had ? { trackEpoch: s.trackEpoch + 1, seekNonce: s.seekNonce + 1 } : {}),
+          });
           return;
         }
-        const s = get();
-        /* 先兑现「待恢复身份」（重水合时远端曲目还没进表留下的那一个），再退回「当前这首」 */
-        const wanted = s.resumeId && next.some((t) => t.id === s.resumeId) ? s.resumeId : currentTrackKeyOf(s);
-        const at = next.findIndex((t) => t.id === wanted);
-        const kept = at >= 0;
         if (kind === 'remote') primeStreamCORS();
+        /* 队列已被服务端/手动结果钉住：远端曲库刷新只合并曲目表，保留当前队列顺序与当前曲目。
+           队列里不在新曲库中的歌补到表尾，保证 order 引用的下标始终有效。 */
+        if (kind === 'remote' && s.queueLocked && s.order.length > 0) {
+          const merged = next.slice();
+          const indexById = new Map<string, number>();
+          merged.forEach((t, i) => { if (!indexById.has(t.id)) indexById.set(t.id, i); });
+          const queueTracks = s.order.map((oi) => s.tracks[oi]).filter((t): t is Track => !!t && typeof t.id === 'string' && t.id.length > 0);
+          for (const t of queueTracks) {
+            if (!indexById.has(t.id)) {
+              indexById.set(t.id, merged.length);
+              merged.push(t);
+            }
+          }
+          const mapOi = (oi: number): number | null => {
+            const t = s.tracks[oi];
+            if (!t) return null;
+            const at = indexById.get(t.id);
+            return at === undefined ? null : at;
+          };
+          const order: number[] = [];
+          let nextIdx = 0;
+          const currentId = s.order[s.idx] !== undefined ? s.tracks[s.order[s.idx]]?.id : undefined;
+          for (const oi of s.order) {
+            const at = mapOi(oi);
+            if (at === undefined || at === null) continue;
+            if (currentId && s.tracks[oi]?.id === currentId) nextIdx = order.length;
+            order.push(at);
+          }
+          if (!order.length) return;
+          const kept = currentId ? order.some((_, i) => merged[order[i]]?.id === currentId) : false;
+          set({
+            tracks: merged,
+            catalogKind: kind,
+            resumeId: '',
+            order,
+            idx: kept ? nextIdx : 0,
+            ...(kept ? {} : { time: 0, realDur: 0, trackEpoch: s.trackEpoch + 1, seekNonce: s.seekNonce + 1 }),
+          });
+          return;
+        }
+        const hadCatalog = s.tracks.length > 0;
+        /* 先兑现「待恢复身份」（重水合时远端曲目还没进表留下的那一个），再退回「当前这首」 */
+        const wanted = s.resumeId && next.some((t) => t.id === s.resumeId)
+          ? s.resumeId
+          : currentTrackOf(s)?.id && next.some((t) => t.id === currentTrackOf(s)?.id)
+            ? currentTrackOf(s)?.id ?? ''
+            : '';
+        const at = wanted ? next.findIndex((t) => t.id === wanted) : -1;
+        const kept = at >= 0;
         set({
           tracks: next,
           catalogKind: kind,
           resumeId: '',
           order: allTrackOrder(next),
           idx: kept ? at : 0,
+          queueLocked: kind === 'remote' ? s.queueLocked : false,
+          /* 从空曲库切到有声曲库：自动起播第一首（与旧版本地初始即播口径一致） */
+          ...(hadCatalog ? {} : { playing: true }),
           /* 换了歌就把进度与真实时长清掉；同一首则原样继续，别打断正在播的 */
           ...(kept ? {} : { time: 0, realDur: 0, trackEpoch: s.trackEpoch + 1, seekNonce: s.seekNonce + 1 }),
         });
@@ -620,7 +726,7 @@ export const usePlayerStore = create<PlayerState>()(
             return { ok: true, tracks: get().tracks, reused: false, failure: null };
           } catch (err) {
             const failure = classifyFailure(err);
-            /* 失败绝不清空真源：本地 8 首继续撑着界面，远端结果只是没换成 */
+            /* 失败绝不清空真源：保持已加载的远端曲目（初始空曲库仍为空），只记录失败状态 */
             set({
               catalogStatus: 'error',
               catalogError: failure,
@@ -640,14 +746,25 @@ export const usePlayerStore = create<PlayerState>()(
       reloadCatalog: (opts = {}) => get().loadCatalog({ ...opts, force: true }),
 
       resetCatalog: () => {
+        const s = get();
+        const had = s.tracks.length > 0 || s.order.length > 0;
         set({
+          tracks: [],
+          catalogKind: 'empty',
           catalogStatus: 'idle',
           catalogError: null,
           catalogSig: '',
           catalogLoadedAt: 0,
           catalogRetryAt: 0,
+          order: [],
+          idx: 0,
+          time: 0,
+          realDur: 0,
+          playing: false,
+          resumeId: '',
+          queueLocked: false,
+          ...(had ? { trackEpoch: s.trackEpoch + 1, seekNonce: s.seekNonce + 1 } : {}),
         });
-        get().setTracks(TRACKS, 'local');
       },
 
       /** 播放一首（不在真源里就先并进去）：远端曲目走这条路进队列，本地曲目与 playTrackById 同义 */
@@ -671,6 +788,40 @@ export const usePlayerStore = create<PlayerState>()(
           tracks,
           order,
           idx: pos,
+          time: 0,
+          playing: true,
+          view: 'now',
+          realDur: 0,
+          trackEpoch: s.trackEpoch + 1,
+          seekNonce: s.seekNonce + 1,
+        });
+      },
+
+      playTracks: (list, startId) => {
+        const input = Array.isArray(list) ? list : [];
+        const s = get();
+        let tracks = s.tracks;
+        const seen = new Set<string>();
+        const order: number[] = [];
+        let startPos = -1;
+        for (const track of input) {
+          if (!track || typeof track.id !== 'string' || !track.id || seen.has(track.id)) continue;
+          seen.add(track.id);
+          let at = tracks.findIndex((t) => t.id === track.id);
+          if (at < 0) {
+            tracks = [...tracks, track];
+            at = tracks.length - 1;
+          }
+          if (startId && startPos < 0 && track.id === startId) startPos = order.length;
+          order.push(at);
+        }
+        if (!order.length) return;
+        if (order.some((oi) => remoteOf(tracks[oi]))) primeStreamCORS();
+        // 同一首开始也按「换队列+重新起播」处理：epoch 抖动让音频元素重装载到起点
+        set({
+          tracks,
+          order,
+          idx: startPos < 0 ? 0 : startPos,
           time: 0,
           playing: true,
           view: 'now',
@@ -705,12 +856,16 @@ export const usePlayerStore = create<PlayerState>()(
         return keys;
       },
 
-      togglePlay: () => set((s) => ({ playing: !s.playing })),
+      togglePlay: () => set((s) => (currentTrackOf(s) ? { playing: !s.playing } : { playing: false })),
 
-      setPlaying: (on) => set({ playing: on }),
+      setPlaying: (on) => set((s) => {
+        if (on && !currentTrackOf(s)) return { playing: false };
+        return { playing: on };
+      }),
 
       seek: (sec) => {
         const s = get();
+        if (!currentTrackOf(s)) return;
         const max = Math.max(0, playDurationOf(s) - 0.2);
         set({ time: clamp(sec, 0, max), seekNonce: s.seekNonce + 1 });
       },
@@ -734,7 +889,7 @@ export const usePlayerStore = create<PlayerState>()(
 
       advance: (dt) => {
         const s = get();
-        if (!s.playing || !(dt > 0)) return;
+        if (!s.playing || !(dt > 0) || !currentTrackOf(s)) return;
         const nt = s.time + dt;
         if (nt < playDurationOf(s)) {
           set({ time: nt });
@@ -754,6 +909,7 @@ export const usePlayerStore = create<PlayerState>()(
 
       next: (auto = false) => {
         const s = get();
+        if (!s.order.length || !currentTrackOf(s)) return;
         const res = computeNext(s, auto);
         set({
           idx: res.idx,
@@ -768,6 +924,7 @@ export const usePlayerStore = create<PlayerState>()(
 
       prev: () => {
         const s = get();
+        if (!currentTrackOf(s)) return;
         if (s.time > 4) {
           set({ time: 0, seekNonce: s.seekNonce + 1 });
           return;
@@ -884,6 +1041,7 @@ export const usePlayerStore = create<PlayerState>()(
       sortQueueByQuality: () => {
         const s = get();
         const list = trackListOf(s);
+        if (!s.order.length) return;
         const currentOrderIndex = s.order[s.idx] ?? s.order[0];
         const currentId = list[currentOrderIndex]?.id;
         const order = s.order.slice().sort((a, b) => {
@@ -935,6 +1093,90 @@ export const usePlayerStore = create<PlayerState>()(
         if (currentOrderIndex === undefined) return;
         set({ order: [currentOrderIndex], idx: 0 });
       },
+
+      reorderQueue: (from, to) => {
+        const s = get();
+        const len = s.order.length;
+        if (!Number.isInteger(from) || !Number.isInteger(to)) return false;
+        if (from === to || from < 0 || to < 0 || from >= len || to >= len) return false;
+        const currentOrderIndex = s.order[s.idx];
+        const order = s.order.slice();
+        const [moved] = order.splice(from, 1);
+        order.splice(to, 0, moved);
+        const at = order.indexOf(currentOrderIndex);
+        set({ order, idx: at >= 0 ? at : Math.max(0, Math.min(s.idx, order.length - 1)) });
+        return true;
+      },
+
+      hydrateQueue: (list, currentId) => {
+        const input = Array.isArray(list) ? list : [];
+        const s = get();
+        const queueTracks: Track[] = [];
+        const seen = new Set<string>();
+        for (const t of input) {
+          if (!t || typeof t.id !== 'string' || !t.id || seen.has(t.id)) continue;
+          seen.add(t.id);
+          queueTracks.push(t);
+        }
+        if (!queueTracks.length) return false;
+        const nextTracks = s.tracks.slice();
+        const indexById = new Map<string, number>();
+        nextTracks.forEach((t, i) => { if (t && !indexById.has(t.id)) indexById.set(t.id, i); });
+        const order: number[] = [];
+        for (const t of queueTracks) {
+          let at = indexById.get(t.id);
+          if (at === undefined) {
+            at = nextTracks.length;
+            nextTracks.push(t);
+            indexById.set(t.id, at);
+          } else {
+            nextTracks[at] = t;
+          }
+          order.push(at);
+        }
+        if (queueTracks.some((t) => remoteOf(t))) primeStreamCORS();
+        const oldCurrentId = currentTrackOf(s)?.id;
+        const at = currentId ? queueTracks.findIndex((t) => t.id === currentId) : -1;
+        const idx = at >= 0 ? at : 0;
+        const nextCurrentId = nextTracks[order[idx]]?.id;
+        const sameCurrent = !!oldCurrentId && oldCurrentId === nextCurrentId && s.order.length > 0 && s.tracks.length > 0;
+        set({
+          tracks: nextTracks,
+          catalogKind: 'remote',
+          order,
+          idx,
+          queueLocked: true,
+          resumeId: '',
+          ...(sameCurrent ? {} : { time: 0, realDur: 0, trackEpoch: s.trackEpoch + 1, seekNonce: s.seekNonce + 1 }),
+        });
+        return true;
+      },
+
+      hydratePlayback: (playback, opts = {}) => {
+        const s = get();
+        const rawVolume = Number.isFinite(playback.volume) ? playback.volume : s.volume;
+        const volume = Math.round(clamp(rawVolume, 0, 100));
+        const repeat = REPEAT_MODES.includes(playback.repeat) ? playback.repeat : s.repeat;
+        const patch: Partial<PlayerDataState> = {
+          shuffle: !!playback.shuffle,
+          repeat,
+          playing: !!playback.playing && !!currentTrackOf(s),
+          volume,
+          muted: !!playback.muted || volume === 0,
+        };
+        if (opts.applyPosition !== false) {
+          const max = Math.max(0, playDurationOf(s) - 0.2);
+          const raw = Number.isFinite(playback.positionSeconds) ? playback.positionSeconds : 0;
+          const nextTime = clamp(raw, 0, max);
+          if (Math.abs(nextTime - s.time) >= 0.05) {
+            patch.time = nextTime;
+            patch.seekNonce = s.seekNonce + 1;
+          }
+        }
+        set(patch);
+      },
+
+      pinQueue: () => set({ queueLocked: true }),
     }),
     {
       name: STORAGE_KEY,
@@ -956,23 +1198,25 @@ export const usePlayerStore = create<PlayerState>()(
         shuffle: s.shuffle,
         idx: s.idx,
         /* 身份而不是位置：曲库换成远端（长度会变）之后，这个键仍能把播放位置恢复到同一首歌 */
-        currentId: currentTrackOf(s).id,
+        currentId: currentTrackOf(s)?.id ?? '',
         photo: s.photo,
         showLyric: s.showLyric,
       }),
       merge: (persisted, current) => {
-        /* 兜底表用当前真源（此刻仍是本地演示集：装载发生在挂载之后），
+        /* 兜底表用当前真源（初始为空，曲库装载发生在挂载之后），
            让 resolveIdx 的身份查找与 order 的重建看的是同一张表 */
-        const cleaned = sanitizePersisted(persisted, { ...createInitialData(), tracks: trackListOf(current) });
+        const tracks = trackListOf(current);
+        const cleaned = sanitizePersisted(persisted, { ...createInitialData(), tracks });
         return {
           ...current,
           ...cleaned,
           view: 'now',
-          /* 真源此刻仍是本地演示集（曲库装载发生在挂载之后），队列跟着它的长度走 */
-          order: allTrackOrder(trackListOf(current)),
+          /* 真源此刻为空（曲库装载发生在挂载之后），队列跟着它的长度走 */
+          order: allTrackOrder(tracks),
+          queueLocked: false,
           time: 0,
           realDur: 0,
-          playing: true,
+          playing: false,
           trackEpoch: 0,
           seekNonce: 0,
           replayNonce: 0,

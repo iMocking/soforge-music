@@ -37,6 +37,8 @@ var policies = [][]string{
 	{"guest", "/api/v1/trending", "GET"},
 	{"guest", "/api/v1/tracks/:id/lyrics", "GET"},
 	{"guest", "/api/v1/tracks/:id/stream", "GET"},
+	{"guest", "/api/v1/catalog/tracks", "GET"},
+	{"guest", "/api/v1/catalog/albums", "GET"},
 
 	{store.RoleListener, "/api/v1/me", "GET"},
 	{store.RoleListener, "/api/v1/stats", "GET"},
@@ -44,6 +46,19 @@ var policies = [][]string{
 	{store.RoleListener, "/api/v1/library/favorites", "GET"},
 	{store.RoleListener, "/api/v1/library/favorites", "POST"},
 	{store.RoleListener, "/api/v1/library/favorites/:trackId", "DELETE"},
+	// 播放队列与歌单一样归属到登录用户：游客不能读写自己的队列快照。
+	{store.RoleListener, "/api/v1/library/queue", "GET"},
+	{store.RoleListener, "/api/v1/library/queue", "PUT"},
+	{store.RoleListener, "/api/v1/library/queue", "DELETE"},
+	// 歌单归属到登录用户：读也要登录（不像曲库列表对游客开放）。
+	{store.RoleListener, "/api/v1/library/playlists", "GET"},
+	{store.RoleListener, "/api/v1/library/playlists", "POST"},
+	{store.RoleListener, "/api/v1/library/playlists/:id", "GET"},
+	{store.RoleListener, "/api/v1/library/playlists/:id", "PATCH"},
+	{store.RoleListener, "/api/v1/library/playlists/:id", "DELETE"},
+	{store.RoleListener, "/api/v1/library/playlists/:id/tracks", "POST"},
+	{store.RoleListener, "/api/v1/library/playlists/:id/tracks", "PUT"},
+	{store.RoleListener, "/api/v1/library/playlists/:id/tracks/:trackId", "DELETE"},
 
 	{store.RoleAdmin, "/api/v1/admin/*", "*"},
 }
@@ -77,6 +92,18 @@ func New() (*Enforcer, error) {
 	}
 	if ok, _ := e.Enforce("guest", "/api/v1/library/favorites", http.MethodPost); ok {
 		return nil, fmt.Errorf("策略自检失败：游客竟可写收藏")
+	}
+	if ok, _ := e.Enforce("guest", "/api/v1/library/playlists", http.MethodGet); ok {
+		return nil, fmt.Errorf("策略自检失败：游客竟可读歌单")
+	}
+	if ok, _ := e.Enforce("guest", "/api/v1/library/playlists/1/tracks", http.MethodPut); ok {
+		return nil, fmt.Errorf("策略自检失败：游客竟可重排歌单曲目")
+	}
+	if ok, _ := e.Enforce("guest", "/api/v1/library/queue", http.MethodGet); ok {
+		return nil, fmt.Errorf("策略自检失败：游客竟可读播放队列")
+	}
+	if ok, _ := e.Enforce("guest", "/api/v1/catalog/tracks", http.MethodGet); !ok {
+		return nil, fmt.Errorf("策略自检失败：游客无法浏览曲库")
 	}
 	return &Enforcer{e}, nil
 }

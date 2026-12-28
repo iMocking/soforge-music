@@ -1,10 +1,10 @@
 /**
  * 远端曲目的取流补装（React 侧唯一入口，放在 store/ 是因为它只读真源、不画界面）。
  *
- * 背景：`hooks/usePlayerClock.ts:150` 的装载契约是 `audioEngine.loadTrack(track.id)`——
- * 不带 src，靠构建期资产表 `audioSrcOf(id)` 查 mp3。远端曲目（`source:id`）在那张表里
- * 必然查不到，引擎于是被标成 `unsupported` 并把元素 src 留空：**队列里看着在播，实际一声不出**。
- * 本模块不重写那条链路，只在它跑完之后补上远端那一首的 src（本地曲目一律直接返回，不抢方向）。
+ * 背景：`hooks/usePlayerClock.ts` 的装载契约是 `audioEngine.loadTrack(track.id)`——不带 src，
+ * 靠可选资产表 `audioSrcOf(id)` 查本地音源。远端曲目（`source:id`）在那张表里必然查不到，
+ * 引擎于是被标成 `unsupported` 并把元素 src 留空：**队列里看着在播，实际一声不出**。
+ * 本模块不重写那条链路，只在它跑完之后补上远端那一首的 src（非远端曲目一律直接返回，不抢方向）。
  *
  * 挂载顺序是契约的一部分：在 `usePlayerClock(...)` **之后**调用本 hook，
  * 同一次 `trackEpoch` 变更里 effect 按声明顺序执行 ⇒ 时钟先把引擎打成 unsupported，
@@ -44,7 +44,7 @@ export function useCatalogAudio(opts: UseCatalogAudioOptions = {}): boolean {
   useEffect(() => {
     const state = usePlayerStore.getState();
     const track = currentTrackOf(state);
-    if (!needsStreamBind(track)) return;
+    if (!track || !needsStreamBind(track)) return;
     const result = bindTrackAudio(track);
     if (!result.bound) return;
     /* 时钟把引擎标成 unsupported 后 rAF 会改用兜底累加时钟：把已走过的秒数接上，

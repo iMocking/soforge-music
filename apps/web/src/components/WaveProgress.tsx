@@ -1,37 +1,44 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type CSSProperties,
-  type KeyboardEvent,
-  type PointerEvent,
-} from 'react';
-import { usePlayerStore, selectCurrentTrack, playDurationOf } from '../store/playerStore';
-import { audioEngine } from '../lib/audioEngine';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { playDurationOf, selectCurrentTrack, usePlayerStore } from '../store/playerStore';
+import { subscribeLevels } from '../hooks/useAudioLevels';
 import { clamp, mmss } from '../lib/format';
-import { buildBars, buildWaveLinePath, waveLineYAt, waveSeed } from '../lib/wave';
+import {
+  buildBars,
+  buildWaveLinePath,
+  smoothPath,
+  waveBandVar,
+  waveLinePoints,
+  waveLineYAt,
+  waveLineYAtPoints,
+  WAVE_RIDGE,
+  WAVE_RIDGE_BEAT_LIFT,
+  waveSeed,
+} from '../lib/wave';
+import { SpectrumCanvas } from './SpectrumCanvas';
 
-interface TipState {
-  q: number;
-  left: number | null;
-}
-
+/**
+ * 音浪那一行：只表达律动与「已播 / 未播」底色，不再兼做进度条。
+ *
+ * seek 的命中区、滑杆身份与它那份读数都在右栏那根进度线上
+ * （`components/SeekLine.tsx`，填的是 `.np__right-foot` 原来那条 border-top 的位置）。
+ * 这里剩下的三件事都还按进度着色：竖条的 `is-played` / `is-head`、SVG 已播层的裁剪宽度、
+ * 播放头圆点的 x，以及 `--wave-h` 那一行的读数（`#tCur` / `#tRem`）。
+ */
 export function WaveProgress() {
   const track = usePlayerStore(selectCurrentTrack);
   const time = usePlayerStore((s) => s.time);
   const wave = usePlayerStore((s) => s.wave);
-  const seek = usePlayerStore((s) => s.seek);
   /* 总长口径：拿到 <audio>.duration 就用它，否则回落 track.dur（realDur 由播放时钟写入） */
   const total = usePlayerStore(playDurationOf);
 
   const waveRef = useRef<HTMLDivElement>(null);
-  const barsHostRef = useRef<HTMLDivElement>(null);
-  const lineRef = useRef<SVGSVGElement>(null);
-  const draggingRef = useRef(false);
+  const playPathRef = useRef<SVGPathElement>(null);
+  const headRef = useRef<SVGCircleElement>(null);
+  /* 逐帧写进 DOM 的那组脊线采样点：React 下一次重渲染要沿用同一组几何，
+     否则「渲染写静态值 → rAF 写活值」来回打架，已播层与圆点每帧各抖一次。null = 还没跑过帧。 */
+  const livePtsRef = useRef<Array<[number, number]> | null>(null);
+  const ratioRef = useRef(0);
   const [width, setWidth] = useState(0);
-  const [tip, setTip] = useState<TipState>({ q: 0, left: null });
 
   const measure = useCallback(() => {
     const host = waveRef.current;
@@ -62,125 +69,60 @@ export function WaveProgress() {
   }, [measure]);
 
   const effectiveWidth = width > 0 ? width : 800;
-  const seed = useMemo(() => waveSeed(track.id), [track.id]);
-  const bars = useMemo(() => buildBars(track.wave, effectiveWidth, seed), [track.wave, effectiveWidth, seed]);
+  const trackId = track?.id ?? '';
+  const waveData = track?.wave;
+  const seed = useMemo(() => waveSeed(trackId), [trackId]);
+  const bars = useMemo(
+    () => (waveData ? buildBars(waveData, effectiveWidth, seed) : []),
+    [waveData, effectiveWidth, seed],
+  );
+  /* 静态脊线（未播层与首帧之前的已播层）：x→时间 的那张地图，只在换曲/缩放时重算 */
   const linePath = useMemo(
-    () => buildWaveLinePath(track.wave, effectiveWidth, seed),
-    [track.wave, effectiveWidth, seed],
+    () => (waveData ? buildWaveLinePath(waveData, effectiveWidth, seed) : ''),
+    [waveData, effectiveWidth, seed],
   );
 
   const ratio = total > 0 ? clamp(time / total, 0, 1) : 0;
   const lineX = Number((ratio * 1000).toFixed(1));
-  /* 播放头贴线：沿 buildWaveLinePath 画出的贝塞尔曲线插值取 y，而非最近的上下交替采样点 */
-  const lineY = Number(waveLineYAt(track.wave, ratio, effectiveWidth, seed).toFixed(1));
+  ratioRef.current = ratio;
+  /* 播放头贴线：沿「当前真正画出来的那条」贝塞尔取 y——活帧在就用活帧的采样点，
+     于是 seek 之后、下一帧之前圆点也贴线（拖到某个位置的落点正是最需要它贴线的一刻）。 */
+  const livePts = livePtsRef.current;
+  const staticLineY = waveData ? waveLineYAt(waveData, ratio, effectiveWidth, seed) : WAVE_RIDGE.base;
+  const lineY = Number((livePts ? waveLineYAtPoints(livePts, ratio) : staticLineY).toFixed(1));
+  const lineD = livePts ? smoothPath(livePts) : linePath;
   const head = bars.length ? Math.min(bars.length - 1, Math.max(0, Math.floor(ratio * bars.length))) : 0;
 
-  const trackRect = () => {
-    const target = wave === 'line' ? lineRef.current : barsHostRef.current;
-    const rect = target?.getBoundingClientRect();
-    if (rect && rect.width > 0) return { left: rect.left, width: rect.width };
-    const host = waveRef.current;
-    if (host) {
-      const wr = host.getBoundingClientRect();
-      const cs = window.getComputedStyle(host);
-      const padL = parseFloat(cs.paddingLeft) || 0;
-      const padR = parseFloat(cs.paddingRight) || 0;
-      const contentWidth = wr.width - padL - padR;
-      if (contentWidth > 0) return { left: wr.left + padL, width: contentWidth };
-    }
-    return { left: 0, width: 0 };
-  };
-
-  const updateFromClientX = (clientX: number, shouldSeek: boolean, immediate = false) => {
-    const r = trackRect();
-    const q = r.width > 0 ? clamp((clientX - r.left) / r.width, 0, 1) : 0;
-    const waveEl = waveRef.current;
-    const waveRect = waveEl?.getBoundingClientRect();
-    const left = r.width > 0 && waveRect ? r.left - waveRect.left + q * r.width : null;
-    setTip({ q, left });
-    if (shouldSeek) {
-      /* UI 侧（store.time → 游标/时间/aria）永远立即响应；只有元素 currentTime 的写入受节流 */
-      seek(q * total);
-      if (immediate) audioEngine.seek(usePlayerStore.getState().time, true);
-    }
-    return q;
-  };
-
-  const onPointerDown = (ev: PointerEvent<HTMLDivElement>) => {
-    draggingRef.current = true;
-    updateFromClientX(ev.clientX, true, true);
-    try {
-      ev.currentTarget.setPointerCapture(ev.pointerId);
-    } catch {
-      /* 合成指针不可捕获时忽略 */
-    }
-  };
-
-  const onPointerMove = (ev: PointerEvent<HTMLDivElement>) => {
-    updateFromClientX(ev.clientX, draggingRef.current);
-  };
-
-  const endDrag = (ev: PointerEvent<HTMLDivElement>) => {
-    draggingRef.current = false;
-    /* 抬手补一次精确定位，绕开拖动期间的节流窗口 */
-    audioEngine.seek(usePlayerStore.getState().time, true);
-    try {
-      ev.currentTarget.releasePointerCapture(ev.pointerId);
-    } catch {
-      /* ignore */
-    }
-  };
-
-  const onKeyDown = (ev: KeyboardEvent<HTMLDivElement>) => {
-    const step = ev.shiftKey ? 30 : 5;
-    if (ev.key === 'ArrowLeft') {
-      seek(time - step);
-      ev.preventDefault();
-      ev.stopPropagation();
-    } else if (ev.key === 'ArrowRight') {
-      seek(time + step);
-      ev.preventDefault();
-      ev.stopPropagation();
-    } else if (ev.key === 'ArrowUp') {
-      seek(time + 5);
-      ev.preventDefault();
-      ev.stopPropagation();
-    } else if (ev.key === 'ArrowDown') {
-      seek(time - 5);
-      ev.preventDefault();
-      ev.stopPropagation();
-    } else if (ev.key === 'Home') {
-      seek(0);
-      ev.preventDefault();
-      ev.stopPropagation();
-    } else if (ev.key === 'End') {
-      seek(total - 1);
-      ev.preventDefault();
-      ev.stopPropagation();
-    }
-  };
-
-  const tipStyle: CSSProperties = tip.left !== null ? { left: `${tip.left}px` } : { left: `${tip.q * 100}%` };
+  /* ---------- 波浪线的律动：逐帧重画已播层 ----------
+     竖条那一路能靠 CSS 变量逐条缩放，线形不行：一条 `<path>` 是一个元素，per-x 的高度只能改 `d`。
+     所以这里订阅全局那唯一一条 rAF（`hooks/useAudioLevels`），不另起循环、也不 setState——
+     React 不参与每帧渲染。每帧做的事：按 12 档实时电平把采样点重算一遍（只改高度，横坐标仍是
+     等距的 i/(n-1)，所以线上任一点对应的时间不变——已播层的裁剪边界与播放头才读得准），
+     写进已播层，并让游标沿同一条曲线贴线。
+     未播层刻意留在静态地图上：它是「还没播过去的那一段」的形状，跟着一起抖反而读不出结构。 */
+  useEffect(() => {
+    livePtsRef.current = null;
+    if (wave !== 'line' || !waveData) return;
+    return subscribeLevels((frame) => {
+      const pts = waveLinePoints(waveData, effectiveWidth, seed, {
+        bands: frame.bands,
+        lift: frame.beat * WAVE_RIDGE_BEAT_LIFT,
+      });
+      if (pts.length < 2) return;
+      const d = smoothPath(pts);
+      const y = Number(waveLineYAtPoints(pts, ratioRef.current).toFixed(1));
+      livePtsRef.current = pts;
+      playPathRef.current?.setAttribute('d', d);
+      headRef.current?.setAttribute('cy', String(y));
+    });
+  }, [wave, waveData, effectiveWidth, seed]);
 
   return (
-    <div
-      ref={waveRef}
-      className="wave"
-      id="wave"
-      role="slider"
-      tabIndex={0}
-      aria-label="播放进度"
-      aria-valuemin={0}
-      aria-valuemax={total}
-      aria-valuenow={Math.floor(time)}
-      aria-valuetext={`${mmss(time)} / ${mmss(total)}`}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={endDrag}
-      onPointerCancel={endDrag}
-      onKeyDown={onKeyDown}
-    >
-      <div className="wave__bars" id="waveBars" ref={barsHostRef} aria-hidden="true">
+    <div ref={waveRef} className="wave" id="wave">
+      {/* 频谱画布与静态柱是同一行的两种表达（互斥显示，见 styles/viz.css 的 data-viz-live 闸）；
+          放在 .wave__bars 之前，于是它的左边缘就是那排柱子的左边缘 */}
+      <SpectrumCanvas />
+      <div className="wave__bars" id="waveBars" aria-hidden="true">
         {bars.map((b, i) => {
           const played = i <= head;
           const cls = `wave__bar${played ? ' is-played' : ''}${i === head ? ' is-head' : ''}`;
@@ -193,6 +135,9 @@ export function WaveProgress() {
                   height: `${b.heightPct}%`,
                   '--wd': `${b.wd}ms`,
                   '--wdl': `${b.wdl}ms`,
+                  /* 律动绑定：这一条吃第 b.band 档的实时频谱，--lv-amp 是它自己的静态增益 */
+                  '--lv': `var(${waveBandVar(b.band)})`,
+                  '--lv-amp': b.amp.toFixed(3),
                 } as CSSProperties
               }
             />
@@ -200,7 +145,6 @@ export function WaveProgress() {
         })}
       </div>
       <svg
-        ref={lineRef}
         className="wave__line"
         id="waveLine"
         viewBox="0 0 1000 100"
@@ -215,15 +159,19 @@ export function WaveProgress() {
         <g className="wave__breath">
           <path id="wavePathIdle" className="wave__path wave__path--idle" d={linePath} />
           <g clipPath="url(#waveClip)">
-            <path id="wavePathPlay" className="wave__path wave__path--play" d={linePath} />
+            {/* 已播层由上面的逐帧回路直接写 `d`；渲染取的是同一组活采样点，所以重不会把它打回静态地图，
+                首帧之前（livePtsRef 还是 null）才退回未播层那张地图 */}
+            <path
+              ref={playPathRef}
+              id="wavePathPlay"
+              className="wave__path wave__path--play"
+              d={lineD}
+            />
           </g>
         </g>
         <line id="waveHeadBar" className="wave__headbar" x1={lineX} y1="8" x2={lineX} y2="92" />
-        <circle id="waveHead" className="wave__head" cx={lineX} cy={lineY} r="3.6" />
+        <circle ref={headRef} id="waveHead" className="wave__head" cx={lineX} cy={lineY} r="3.6" />
       </svg>
-      <div className="wave__hover-tip" id="waveTip" style={tipStyle}>
-        {mmss(tip.q * total)}
-      </div>
       <div className="wave__times">
         <span className="cur" id="tCur">
           {mmss(time)}

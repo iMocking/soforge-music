@@ -63,6 +63,7 @@ describe('ShowcasePage', () => {
     root.setAttribute('data-wave', 'line');
     root.setAttribute('data-poster', 'on');
     root.setAttribute('data-view', 'lyrics');
+    root.setAttribute('data-viz-live', '1');
     root.style.setProperty('--art-blur', '12px');
   });
 
@@ -79,6 +80,8 @@ describe('ShowcasePage', () => {
     /* 规范板演示氛围态：海报轴与视图轴必须复位，不残留播放器页的海报压暗 */
     expect(root.getAttribute('data-poster')).toBe('off');
     expect(root.hasAttribute('data-view')).toBe(false);
+    /* 频谱接管标志残留会把规范板的 .wave__bars 整排隐藏（声波轨道演示只剩一条空线） */
+    expect(root.getAttribute('data-viz-live')).toBe('0');
     /* 虚化要显式写回氛围档，不能只删内联（出厂 --art-blur 是 8px 海报值） */
     expect(root.style.getPropertyValue('--art-blur')).toBe(`${AMBIENT_BLUR_PX}px`);
     expect(AMBIENT_BLUR_PX).toBeGreaterThan(POSTER_BLUR_MAX_PX);

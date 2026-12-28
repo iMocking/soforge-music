@@ -86,6 +86,24 @@ window.cancelAnimationFrame = (id: number) => {
 };
 
 /* ==========================================================================
+   Canvas 2D 桩：jsdom 不装 `canvas` 包时 getContext 拿不到上下文
+   --------------------------------------------------------------------------
+   频谱画布（components/SpectrumCanvas）每次挂载摸一次 2d 上下文，jsdom 会往 stderr
+   落一条 not-implemented 栈（实测 PlayerPage.test 一次 27 条、全量 79 条），把真实
+   报错埋掉。这里把它换成同一结果的静默 `null`——组件本就按「拿不到上下文」整块不启动、
+   落回 CSS 静态柱，行为不变。要断言绘制本身（画法、次数、位图尺寸）的测试自己
+   spyOn 替换（见 components/SpectrumCanvas.test.tsx 的 fakeContext）。
+   同样刻意不用 vi.fn()，避免 restoreMocks 之后桩被摘掉。
+   ========================================================================== */
+Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
+  writable: true,
+  configurable: true,
+  value: function getContext(): null {
+    return null;
+  } as unknown as typeof HTMLCanvasElement.prototype.getContext,
+});
+
+/* ==========================================================================
    WAAPI 桩：jsdom 没有 Element.prototype.animate
    --------------------------------------------------------------------------
    唱片旋转（hooks/useDiscSpin.ts）用 element.animate() 驱动，测试这边必须给出

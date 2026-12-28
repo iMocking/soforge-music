@@ -93,7 +93,7 @@ func cors(allowOrigins []string) gin.HandlerFunc {
 				c.Header("Vary", "Origin")
 				c.Header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Request-Id, Range")
 				c.Header("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges, X-Request-Id, X-Stream-Mode, X-Source-Attribution")
-				c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+				c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 			}
 		}
 		if c.Request.Method == http.MethodOptions {

@@ -6,6 +6,7 @@ import {
   MAX_KEYS_PER_PLAYLIST,
   MAX_PLAYLISTS,
   MAX_PLAYLIST_NAME,
+  MAX_PLAYLIST_TOMBSTONES,
   PLAYLIST_PERSIST_VERSION,
   PLAYLIST_STORAGE_KEY,
   RECENT_CAP,
@@ -34,6 +35,7 @@ import {
   resolveTracks,
   sanitizeFavorites,
   sanitizePlaylistState,
+  sanitizePlaylistTombstones,
   sanitizePlaylists,
   sanitizePlayStats,
   spinThresholdMs,
@@ -694,7 +696,7 @@ describe('持久化', () => {
     expect(localStorage.getItem('soforge-music-design-v1')).toBeNull();
     const wrapper = JSON.parse(raw as string) as { state: Record<string, unknown>; version: number };
     expect(wrapper.version).toBe(PLAYLIST_PERSIST_VERSION);
-    expect(Object.keys(wrapper.state).sort()).toEqual(['auth', 'favorites', 'playSession', 'playStats', 'playlists', 'sync']);
+    expect(Object.keys(wrapper.state).sort()).toEqual(['auth', 'favorites', 'playSession', 'playStats', 'playlistTombstones', 'playlists', 'sync']);
     /* 函数不会被序列化进去 */
     expect(wrapper.state.createPlaylist).toBeUndefined();
   });
@@ -928,3 +930,129 @@ function gatewayStub(overrides: Partial<FavoritesGateway> = {}) {
   };
   return { calls, gateway };
 }
+
+describe('云端绑定元信息与删除墓碑', () => {
+  it('setPlaylistRemote 写入/清空远端字段，并把同名 remoteId 的旧绑定清掉', () => {
+    const { store } = fresh();
+    const a = store.getState().createPlaylist('甲', { now: T0 })!;
+    const b = store.getState().createPlaylist('乙', { now: T0 + 1 })!;
+    expect(store.getState().setPlaylistRemote(a, { remoteId: 11, remoteOwnerId: 42, remoteName: '甲', remoteKeysSig: '0.0.0', remoteUpdatedAt: '2026-12-28T00:00:00Z' })).toBe(true);
+    expect(store.getState().setPlaylistRemote(a, { remoteId: 0 })).toBe(false);
+    const pa = store.getState().playlists.find((p) => p.id === a)!;
+    expect(pa).toMatchObject({ remoteId: 11, remoteOwnerId: 42, remoteName: '甲', remoteKeysSig: '0.0.0', remoteUpdatedAt: '2026-12-28T00:00:00Z' });
+    /* 同一远端 id 绑到另一张本地单：旧绑定被清掉，内容保留 */
+    expect(store.getState().setPlaylistRemote(b, { remoteId: 11, remoteOwnerId: 42 })).toBe(true);
+    const after = store.getState().playlists;
+    expect(after.find((p) => p.id === a)?.remoteId).toBeUndefined();
+    expect(after.find((p) => p.id === a)?.name).toBe('甲');
+    expect(after.find((p) => p.id === b)?.remoteId).toBe(11);
+    /* null 清掉全部远端字段，本地内容原样 */
+    expect(store.getState().setPlaylistRemote(b, null)).toBe(true);
+    const pb = store.getState().playlists.find((p) => p.id === b)!;
+    expect(pb.remoteId).toBeUndefined();
+    expect(pb.remoteOwnerId).toBeUndefined();
+    expect(pb.name).toBe('乙');
+  });
+
+  it('markPlaylistSynced 只更新基线，不碰内容；无远端绑定时返回 false', () => {
+    const { store } = fresh();
+    const id = store.getState().createPlaylist('基线', { keys: ['a:1'], now: T0 })!;
+    expect(store.getState().markPlaylistSynced(id, { name: '基线', keysSig: '1.aa.bb' })).toBe(false);
+    store.getState().setPlaylistRemote(id, { remoteId: 7, remoteOwnerId: 42 });
+    expect(store.getState().markPlaylistSynced(id, { name: '基线', keysSig: '1.aa.bb', updatedAt: '2026-12-28T00:00:00Z' })).toBe(true);
+    const pl = store.getState().playlists.find((p) => p.id === id)!;
+    expect(pl).toMatchObject({ name: '基线', keys: ['a:1'], remoteId: 7, remoteName: '基线', remoteKeysSig: '1.aa.bb', remoteUpdatedAt: '2026-12-28T00:00:00Z' });
+    expect(store.getState().markPlaylistSynced(id, { name: '   ', keysSig: '1.aa.bb' })).toBe(false);
+    expect(store.getState().markPlaylistSynced(id, { name: '新名', keysSig: 'bad sig!' })).toBe(false);
+  });
+
+  it('deletePlaylist 给带 remoteId 的歌单登记墓碑，纯本地歌单不留墓碑', () => {
+    const { store } = fresh();
+    const local = store.getState().createPlaylist('本地', { now: T0 })!;
+    const remote = store.getState().createPlaylist('云端', { now: T0 + 1 })!;
+    store.getState().setPlaylistRemote(remote, { remoteId: 88, remoteOwnerId: 42 });
+    expect(store.getState().deletePlaylist(local, { now: T0 + 2 })).toBe(true);
+    expect(store.getState().playlistTombstones).toEqual([]);
+    expect(store.getState().deletePlaylist(remote, { now: T0 + 3 })).toBe(true);
+    expect(store.getState().playlists).toEqual([]);
+    expect(store.getState().playlistTombstones).toEqual([{ remoteId: 88, deletedAt: T0 + 3, ownerId: 42 }]);
+    expect(store.getState().deletePlaylist(remote)).toBe(false);
+    expect(store.getState().deletePlaylist(SYSTEM_FAVORITES_ID)).toBe(false);
+  });
+
+  it('墓碑按 remoteId 去重并封顶；removePlaylistTombstone 按 owner 精确匹配', () => {
+    const { store } = fresh();
+    const id = store.getState().createPlaylist('云端', { now: T0 })!;
+    store.getState().setPlaylistRemote(id, { remoteId: 9, remoteOwnerId: 42 });
+    store.getState().deletePlaylist(id, { now: T0 + 1 });
+    for (let i = 0; i < MAX_PLAYLIST_TOMBSTONES + 5; i += 1) {
+      const pid = store.getState().createPlaylist(`批量${i}`, { now: T0 + i + 2 })!;
+      store.getState().setPlaylistRemote(pid, { remoteId: 1000 + i });
+      store.getState().deletePlaylist(pid, { now: T0 + i + 3 });
+    }
+    const t = store.getState().playlistTombstones;
+    expect(t.length).toBe(MAX_PLAYLIST_TOMBSTONES);
+    expect(t.some((x) => x.remoteId === 9)).toBe(false);
+    expect(new Set(t.map((x) => x.remoteId)).size).toBe(t.length);
+    const victim = t[0].remoteId;
+    expect(store.getState().removePlaylistTombstone(victim, 999)).toBe(false);
+    expect(store.getState().removePlaylistTombstone(victim)).toBe(true);
+    expect(store.getState().playlistTombstones.some((x) => x.remoteId === victim)).toBe(false);
+  });
+
+  it('applyPlaylistPull 整表落盘（重新净化），并随存档往返', async () => {
+    localStorage.clear();
+    usePlaylistStore.getState().resetLibrary();
+    usePlaylistStore
+      .getState()
+      .applyPlaylistPull(
+        [
+          { id: 'pl-r5', name: '从云端拉来', keys: ['audius:r1'], createdAt: T0, updatedAt: T0 + 10, remoteId: 5, remoteOwnerId: 42, remoteName: '从云端拉来', remoteKeysSig: '1.abc.def', remoteUpdatedAt: '2026-12-28T00:00:00Z' },
+          { id: 'evil', name: '没有前缀', keys: [] } as never,
+        ],
+        [{ remoteId: 6, deletedAt: T0 + 20, ownerId: 42 }],
+      );
+    const s = stateOf(usePlaylistStore.getState());
+    expect(s.playlists).toHaveLength(1);
+    expect(s.playlists[0]).toMatchObject({ id: 'pl-r5', remoteId: 5, remoteOwnerId: 42, remoteKeysSig: '1.abc.def' });
+    expect(s.playlistTombstones).toEqual([{ remoteId: 6, deletedAt: T0 + 20, ownerId: 42 }]);
+
+    vi.resetModules();
+    const mod = await import('./playlistStore');
+    const after = mod.usePlaylistStore.getState();
+    expect(after.playlists).toEqual(s.playlists);
+    expect(after.playlistTombstones).toEqual(s.playlistTombstones);
+  });
+
+  it('净化：重复 remoteId 只认第一张，脏远端字段丢弃，墓碑坏条目丢弃', () => {
+    expect(
+      sanitizePlaylists([
+        { id: 'pl-a', name: '甲', keys: ['a:1'], remoteId: 3, remoteOwnerId: -1, remoteName: '甲 ', remoteKeysSig: 'bad sig!', remoteUpdatedAt: 'x\u0000y' },
+        { id: 'pl-b', name: '乙', keys: [], remoteId: 3, remoteOwnerId: 42 },
+        { id: 'pl-c', name: '丙', keys: [], remoteId: '7' },
+      ]),
+    ).toEqual([
+      { id: 'pl-a', name: '甲', keys: ['a:1'], createdAt: 0, updatedAt: 0, remoteId: 3, remoteName: '甲' },
+      { id: 'pl-b', name: '乙', keys: [], createdAt: 0, updatedAt: 0 },
+      { id: 'pl-c', name: '丙', keys: [], createdAt: 0, updatedAt: 0 },
+    ]);
+    expect(
+      sanitizePlaylistTombstones([
+        { remoteId: 2, deletedAt: 10 },
+        { remoteId: 2, deletedAt: 20, ownerId: 42 },
+        { remoteId: 0, deletedAt: 30 },
+        { remoteId: 5, deletedAt: 'x', ownerId: '42' },
+        null,
+      ]),
+    ).toEqual([
+      { remoteId: 2, deletedAt: 20, ownerId: 42 },
+      { remoteId: 5, deletedAt: 0 },
+    ]);
+  });
+
+  it('歌单名按码点截断：emoji 不会被劈成半个代理对', () => {
+    const name = cleanPlaylistName('🎧'.repeat(MAX_PLAYLIST_NAME + 3));
+    expect(Array.from(name)).toHaveLength(MAX_PLAYLIST_NAME);
+    expect(name).toBe('🎧'.repeat(MAX_PLAYLIST_NAME));
+  });
+});

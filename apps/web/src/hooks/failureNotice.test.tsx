@@ -6,7 +6,11 @@ import {
   catalogNoticeCopy,
   catalogNoticeKind,
   notifyCatalogFailure,
+  notifyPlaylistSyncFailure,
+  notifyQueueSyncFailure,
   notifyStreamError,
+  playlistSyncNoticeCopy,
+  queueSyncNoticeCopy,
   resetFailureNotices,
   shownFailureNotices,
   streamNoticeCopy,
@@ -208,5 +212,99 @@ describe('failureNotice · 取流失败（音频元素报错）', () => {
     expect(notifyStreamError({ key: 'audius:1', mediaErrCode: 4 })).toBe(false);
     /* 同一首、不同错误类型还能再说一遍 */
     expect(notifyStreamError({ key: 'audius:1', mediaErrCode: 3 })).toBe(true);
+  });
+});
+
+describe('failureNotice · 队列同步失败（拉取/上传共用一套去重）', () => {
+  it('三类文案：限流带真实秒数、离线固定口径、其他带后端原因且有空原因兜底', () => {
+    expect(queueSyncNoticeCopy({ kind: 'rate-limited', retryAfterMs: 7_200 })).toBe(
+      '播放队列同步被限流 · 8 秒后可重试 · 队列仍保存在本机',
+    );
+    expect(queueSyncNoticeCopy({ kind: 'rate-limited', retryAfterMs: null })).toBe(
+      '播放队列同步被限流 · 稍后可重试 · 队列仍保存在本机',
+    );
+    expect(queueSyncNoticeCopy({ kind: 'rate-limited', retryAfterMs: 200 })).toBe(
+      '播放队列同步被限流 · 1 秒后可重试 · 队列仍保存在本机',
+    );
+    expect(queueSyncNoticeCopy({ kind: 'offline' })).toBe(
+      '播放队列同步失败 · 连不上音源服务 · 队列仍保存在本机',
+    );
+    expect(queueSyncNoticeCopy({ kind: 'other', message: '数据库暂时不可用' })).toBe(
+      '播放队列同步失败 · 数据库暂时不可用 · 队列仍保存在本机',
+    );
+    expect(queueSyncNoticeCopy({ kind: 'other', message: '   ' })).toBe(
+      '播放队列同步失败 · 队列仍保存在本机',
+    );
+  });
+
+  it('同类去重、换类才再说，且与曲库失败的键互不干扰', () => {
+    render(<ToastHost />);
+    expect(push(() => notifyQueueSyncFailure({ kind: 'offline' }))).toBe(true);
+    expect(push(() => notifyQueueSyncFailure({ kind: 'offline' }))).toBe(false);
+    expect(push(() => notifyQueueSyncFailure({ kind: 'rate-limited', retryAfterMs: 30_000 }))).toBe(true);
+    expect(push(() => notifyQueueSyncFailure({ kind: 'rate-limited', retryAfterMs: 9_000 }))).toBe(false);
+    expect(push(() => notifyQueueSyncFailure({ kind: 'other', message: '响应不完整' }))).toBe(true);
+    expect(push(() => notifyQueueSyncFailure({ kind: 'other', message: '另一个原因' }))).toBe(false);
+    expect(push(() => notifyCatalogFailure(failureOf(new ApiError(0, 'unreachable', '连不上音源服务'))))).toBe(
+      true,
+    );
+    expect(shownFailureNotices()).toEqual([
+      'queue:offline',
+      'queue:rate-limited',
+      'queue:other',
+      'catalog:offline',
+    ]);
+    expect(toastTexts()).toEqual([
+      '播放队列同步失败 · 连不上音源服务 · 队列仍保存在本机',
+      '播放队列同步被限流 · 30 秒后可重试 · 队列仍保存在本机',
+      '播放队列同步失败 · 响应不完整 · 队列仍保存在本机',
+      '连不上音源服务 · 当前是本地演示集',
+    ]);
+  });
+});
+
+describe('failureNotice · 歌单同步失败（与队列/曲库各用各的键）', () => {
+  it('三类文案：限流带真实秒数、离线固定口径、其他带后端原因且有空原因兜底', () => {
+    expect(playlistSyncNoticeCopy({ kind: 'rate-limited', retryAfterMs: 7_200 })).toBe(
+      '歌单同步被限流 · 8 秒后可重试 · 歌单仍保存在本机',
+    );
+    expect(playlistSyncNoticeCopy({ kind: 'rate-limited', retryAfterMs: null })).toBe(
+      '歌单同步被限流 · 稍后可重试 · 歌单仍保存在本机',
+    );
+    expect(playlistSyncNoticeCopy({ kind: 'rate-limited', retryAfterMs: 200 })).toBe(
+      '歌单同步被限流 · 1 秒后可重试 · 歌单仍保存在本机',
+    );
+    expect(playlistSyncNoticeCopy({ kind: 'offline' })).toBe(
+      '歌单同步失败 · 连不上音源服务 · 歌单仍保存在本机',
+    );
+    expect(playlistSyncNoticeCopy({ kind: 'other', message: '歌单响应不完整' })).toBe(
+      '歌单同步失败 · 歌单响应不完整 · 歌单仍保存在本机',
+    );
+    expect(playlistSyncNoticeCopy({ kind: 'other', message: '   ' })).toBe(
+      '歌单同步失败 · 歌单仍保存在本机',
+    );
+  });
+
+  it('同类去重、换类才再说，且与队列/曲库键互不干扰', () => {
+    render(<ToastHost />);
+    expect(push(() => notifyQueueSyncFailure({ kind: 'offline' }))).toBe(true);
+    expect(push(() => notifyPlaylistSyncFailure({ kind: 'offline' }))).toBe(true);
+    expect(push(() => notifyPlaylistSyncFailure({ kind: 'offline' }))).toBe(false);
+    expect(push(() => notifyPlaylistSyncFailure({ kind: 'rate-limited', retryAfterMs: 30_000 }))).toBe(true);
+    expect(push(() => notifyPlaylistSyncFailure({ kind: 'rate-limited', retryAfterMs: 9_000 }))).toBe(false);
+    expect(push(() => notifyPlaylistSyncFailure({ kind: 'other', message: '歌单响应不完整' }))).toBe(true);
+    expect(push(() => notifyPlaylistSyncFailure({ kind: 'other', message: '另一个原因' }))).toBe(false);
+    expect(shownFailureNotices()).toEqual([
+      'queue:offline',
+      'playlist:offline',
+      'playlist:rate-limited',
+      'playlist:other',
+    ]);
+    expect(toastTexts()).toEqual([
+      '播放队列同步失败 · 连不上音源服务 · 队列仍保存在本机',
+      '歌单同步失败 · 连不上音源服务 · 歌单仍保存在本机',
+      '歌单同步被限流 · 30 秒后可重试 · 歌单仍保存在本机',
+      '歌单同步失败 · 歌单响应不完整 · 歌单仍保存在本机',
+    ]);
   });
 });

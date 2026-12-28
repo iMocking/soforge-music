@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NowView } from './NowView';
 import { Row } from './Row';
-import { TRACKS } from '../data/music';
+import { TRACKS } from '../test/fixtures';
 import type { ApiTrack } from '../lib/api';
 import { toLocalTrack, toLocalTracks } from '../lib/trackBridge';
 import { clearLyricsCache } from '../hooks/useLyrics';

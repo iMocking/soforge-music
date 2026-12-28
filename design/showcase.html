@@ -479,17 +479,16 @@
   /* 演示波形：竖条与波浪线共用同一条包络 */
   var dw = document.getElementById('demoWave');
   if (dw) {
-    function frac(x) { return x - Math.floor(x); }
     var amp = [];
     for (var i = 0; i < 96; i++) {
       amp.push(0.22 + 0.78 * Math.abs(Math.sin(i / 9.5) * Math.cos(i / 3.1) * 0.6 + Math.sin(i / 2.3) * 0.4));
     }
     var html = '';
+    /* 只写高度：`bar-live` 那条假呼吸已随播放器页一起撤掉（styles/player.css），
+       组件样张要演示的是形制，不是与音频无关的循环动画 */
     for (var b = 0; b < amp.length; b++) {
-      var wd = Math.round(1050 + frac(Math.sin(b * 12.9898) * 43758.5453) * 1500);
-      var wdl = -Math.round(frac(Math.sin(b * 4.1357) * 24634.6345) * 2600);
-      html += '<span class="wave__bar' + (b < 44 ? ' is-played' : '') + '" style="height:' + (amp[b] * 100).toFixed(0) +
-              '%;--wd:' + wd + 'ms;--wdl:' + wdl + 'ms"></span>';
+      html += '<span class="wave__bar' + (b < 44 ? ' is-played' : '') + '" style="height:' +
+              (amp[b] * 100).toFixed(0) + '%"></span>';
     }
     dw.innerHTML = html;
 

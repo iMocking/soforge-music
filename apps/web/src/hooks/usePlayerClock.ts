@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react';
-import { TRACKS, type Track } from '../data/music';
+import type { Track } from '../data/music';
 import { onTrackAudioReady, type TrackEnvelope } from '../lib/audioAssets';
 import { AUDIO_ELEMENT_ID, audioEngine } from '../lib/audioEngine';
 import { remoteOf } from '../lib/trackBridge';
@@ -22,7 +22,7 @@ import { usePlaylistStore, type PlayReason } from '../store/playlistStore';
  *   store.replayNonce            → engine.seek(0)+play() → 单曲循环原地重播（同一首不重载）
  *
  * `advance(dt)` 只在引擎报 `unsupported`（音源资产没到位，例如 jsdom）时启用，作为兜底时钟——
- * 此时界面仍会走，与接入音频前一致；真音源一到就切回 `currentTime`。
+ * 此时界面仍会走；真音源一到就切回 `currentTime`。没有当前曲目时时钟如实停住，不记账不起播。
  *
  * ## 播放计数（常听榜的唯一来源）
  * 本 hook 是「这一首到底算听了几次」的**唯一记账点**：只有它同时看得见装载、曲尾、原地重播、
@@ -49,19 +49,19 @@ export const PLAY_TICK_MS = 5_000;
 /** 播放头小于这个值就按「从头起播」记账（听完一遍再按播放键 = 新的收听），否则算恢复 */
 export const RESUME_AS_FRESH_BELOW_SEC = 1;
 
-/** 计费用的曲目键：远端用 `source:id`，本地演示曲目用裸 id（无冒号 key 照样记收听，只是收藏不出队） */
+/** 计费用的曲目键：远端用 `source:id`，非远端曲目用裸 id（无冒号 key 照样记收听，只是收藏不出队） */
 export function playKeyOf(track: Track | undefined | null): string {
   if (!track) return '';
   return remoteOf(track)?.key ?? track.id;
 }
 
-/** 当前曲目的计费键与总时长（毫秒）——真源为空时诚实回落到本地演示集的第一首 */
+/** 当前曲目的计费键与总时长（毫秒）——无曲目时返回空键，notePlay 直接跳过 */
 function playTargetOf(): { key: string; durationMs: number } {
   const state = usePlayerStore.getState();
   const track = currentTrackOf(state);
   const seconds = playDurationOf(state);
   const durationMs = Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1000) : 0;
-  return { key: playKeyOf(track) || TRACKS[0].id, durationMs };
+  return { key: playKeyOf(track), durationMs };
 }
 
 /** 播放计数的唯一出口：任何失败（存档被隐私模式挡掉等）都不该影响出声 */
@@ -198,7 +198,7 @@ export function usePlayerClock(options: PlayerClockOptions = {}) {
    */
   const primeTrack = useCallback((id: string, durationSec: number) => {
     const store = usePlayerStore.getState();
-    if (currentTrackOf(store).id !== id) return;
+    if (currentTrackOf(store)?.id !== id) return;
     const d = Number.isFinite(durationSec) && durationSec > 0 ? durationSec : 0;
     if (d <= 0) return;
     if (audioEngine.getDuration() > 0) return;
@@ -218,6 +218,10 @@ export function usePlayerClock(options: PlayerClockOptions = {}) {
   useEffect(() => {
     const track = currentTrackOf(usePlayerStore.getState());
     usePlayerStore.getState().setRealDur(0);
+    if (!track) {
+      audioEngine.pause();
+      return;
+    }
     /* 新的收听意图在此刻诞生：装载即记账（时长此刻只有 track.dur，够用——它决定的是整圈门槛） */
     notePlay('start');
     /* 先按「可能没有音源」装载：音源缺席时引擎报 unsupported，rAF 继续用 advance(dt) 兜底 */
@@ -252,7 +256,7 @@ export function usePlayerClock(options: PlayerClockOptions = {}) {
 
   /* ---------- 播放 / 暂停 ---------- */
   useEffect(() => {
-    if (playing) {
+    if (playing && currentTrackOf(usePlayerStore.getState())) {
       /* 播放头还在曲子开头 ⇒ 这是一次从头开始的收听；否则只是同一次收听的延续，不该计数 */
       notePlay(usePlayerStore.getState().time < RESUME_AS_FRESH_BELOW_SEC ? 'start' : 'resume');
       attemptPlay();
@@ -263,6 +267,7 @@ export function usePlayerClock(options: PlayerClockOptions = {}) {
 
   /* ---------- seek：store 时间写入元素（内部节流，元数据未到则排队） ---------- */
   useEffect(() => {
+    if (!currentTrackOf(usePlayerStore.getState())) return;
     /* 位置变化不是新的收听（回退重听最容易重复计数），只把会话的 lastSeenAt 往前推 */
     notePlay('seek');
     audioEngine.seek(usePlayerStore.getState().time);
@@ -276,7 +281,7 @@ export function usePlayerClock(options: PlayerClockOptions = {}) {
 
   /* ---------- rAF：读真实 currentTime，而不是累加 dt ---------- */
   useEffect(() => {
-    if (!playing) return;
+    if (!playing || !currentTrackOf(usePlayerStore.getState())) return;
     let raf = 0;
     let last: number | null = null;
     /* 心跳只在状态跃迁之外补一句「还在这首上」：每帧 registerPlay 等于每帧写一次存档。
