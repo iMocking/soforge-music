@@ -109,6 +109,27 @@ npm test             # Vitest 单次运行（非 watch）
 
 生产构建为纯静态资源；部署到静态服务器时请为 `/showcase` 配置 SPA 回退到 `index.html`（`vite preview` 已自带回退）。
 
+## 远程仓库与推送（双仓 `all`）
+
+本仓在 Gitee 与 GitHub 各有一份公开镜像（`iMocking/soforge-music`）。日常推送走多远程 `all`——它挂了两条 `pushurl`，所以**一条 `git push` 同时落两端**：
+
+```bash
+git remote add all git@gitee.com:iMocking/soforge-music.git
+git remote set-url --add --push all git@gitee.com:iMocking/soforge-music.git
+git remote set-url --add --push all git@github.com:iMocking/soforge-music.git
+git fetch all && git branch --set-upstream-to=all/main main   # 先 fetch 出 all/main，上游才指得过去
+```
+
+配好后 `git remote -v` 应看到 `all` 一行 `(fetch)` 加两行 `(push)`；裸 `git push` 的输出是**每个 URL 一行**（两条都已是最新时打两遍 `Everything up-to-date`）。单端远程 `gitee` / `github` 也保留着，只推一边或排查单边时用显式写法 `git push gitee main`。
+
+三条边界：
+
+- **配置属 `.git/config`，不随克隆传播。** 新克隆需要自己跑上面四行；想让约定生效到别人机器上，得另配 CI 或部署脚本，README 这段只是复现配方。
+- **`all` 的 fetch 腿只读 gitee**（`remote.all.url`，git 不支持多 URL 拉取）。`git status` 的 ahead/behind 因此是相对 gitee 说的：GitHub 单边落后、或有人在网页端直接改了 GitHub，这里看不出来。要确认落点用 `git ls-remote github refs/heads/main` 对本地 HEAD，或 `git fetch github`。
+- **两条腿按顺序各推一次，单边失败整体退出码非 0，而另一条可能已经推上去了**——两端会短暂分叉。看输出里 `To gitee.com…` / `To github.com…` 哪一段报错来决定重试哪边；重跑 `git push` 时已成功的那条只回 `Everything up-to-date`，不会重复写。
+
+历史保持 append-only：不改写已推送的提交，不 `--force`、不 `commit --amend`。要修前面的问题就补一个后续提交，并在 message 里点名被修的缺陷——两端都已有的提交一旦被改写，就得对两个远端同时强推。
+
 ## 后端与接口（`cmd/api`）
 
 依赖（PG / Redis / RustFS）与凭据注入的完整起法写在 `docker-compose.yml` 头部，这里只留端口与接口口径：
