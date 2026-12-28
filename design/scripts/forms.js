@@ -1,83 +1,13 @@
 /* ==========================================================================
    SOFORGE MUSIC · Shared form helpers
-   认证 / 账户页共用的行为件：伪二维码、密码强度、验证码分格、倒计时、
-   提交中按钮态、对话框焦点陷阱。与 sprite.js 一样先于页面脚本加载。
+   认证 / 账户页共用的行为件：验证码分格、倒计时、提交中按钮态、对话框焦点陷阱。
+   与 sprite.js 一样先于页面脚本加载。
    ========================================================================== */
 window.SM_FORM = (function () {
   function esc(s) {
     return String(s).replace(/[&<>"]/g, function (c) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
     });
-  }
-  /* 稳定散列：同一个 seed 永远画出同一张码，刷新不会跳 */
-  function hash(str, salt) {
-    var h = 2166136261 ^ (salt || 0);
-    for (var i = 0; i < str.length; i++) {
-      h = ((h ^ str.charCodeAt(i)) * 16777619) >>> 0;
-    }
-    return h >>> 0;
-  }
-  function rnd(state) {
-    state = (state * 1664525 + 1013904223) >>> 0;
-    return { s: state, v: (state >>> 8) / 16777216 };
-  }
-
-  /* ---------- 伪二维码（21×21，仅视觉形制，不可被扫描） ---------- */
-  function qr(el) {
-    var N = 21, seed = el.getAttribute('data-seed') || 'soforge', s = hash(seed, 7);
-    var cells = [], inFinder = function (r, c) {
-      return (r < 8 && c < 8) || (r < 8 && c >= N - 8) || (r >= N - 8 && c < 8);
-    };
-    var finder = function (r, c) {
-      var rr = r >= N - 8 ? r - (N - 7) : r, cc = c >= N - 8 ? c - (N - 7) : c;
-      var d = Math.max(Math.abs(rr - 3), Math.abs(cc - 3));
-      return d === 3 || d <= 1;
-    };
-    for (var r = 0; r < N; r++) {
-      for (var c = 0; c < N; c++) {
-        var on;
-        if (inFinder(r, c)) on = finder(r, c);
-        else if (r === 6 || c === 6) on = (r + c) % 2 === 0;
-        else if (r >= N - 9 && r <= N - 5 && c >= N - 9 && c <= N - 5) {
-          var d2 = Math.max(Math.abs(r - (N - 7)), Math.abs(c - (N - 7)));
-          on = d2 !== 1;
-        } else {
-          var st = rnd(s + r * 31 + c * 17); s = st.s;
-          on = st.v > 0.52;
-        }
-        cells.push('<i class="' + (on ? 'on' : 'off') + '"></i>');
-      }
-    }
-    var g = el.querySelector('.qr__grid');
-    g.style.gridTemplateColumns = 'repeat(' + N + ', 1fr)';
-    g.innerHTML = cells.join('');
-    el.setAttribute('data-state', el.getAttribute('data-state') || 'live');
-    el.setAttribute('aria-label', '登录二维码（设计稿占位形制，不可扫描）');
-  }
-
-  /* ---------- 密码强度 ---------- */
-  var STRENGTH = [
-    { text: '至少 8 个字符', tone: 'danger' },
-    { text: '太弱 · 易被撞库', tone: 'danger' },
-    { text: '一般 · 建议加符号', tone: 'warn' },
-    { text: '较强', tone: 'accent' },
-    { text: '很强', tone: 'ok' }
-  ];
-  function strength(pw) {
-    pw = pw || '';
-    if (!pw.length) return { level: 0, text: '未填写', tone: 'muted' };
-    var kinds = 0;
-    if (/[a-z]/.test(pw)) kinds++;
-    if (/[A-Z]/.test(pw)) kinds++;
-    if (/\d/.test(pw)) kinds++;
-    if (/[^A-Za-z0-9]/.test(pw)) kinds++;
-    var lv = 1;
-    if (pw.length >= 8 && kinds >= 2) lv = 2;
-    if (pw.length >= 10 && kinds >= 3) lv = 3;
-    if (pw.length >= 14 && kinds >= 4) lv = 4;
-    if (/^(?:\d+|[a-zA-Z]+)$/.test(pw) || /(.)\1{2,}/.test(pw) || /12345|qwerty|password/i.test(pw)) lv = 1;
-    var out = STRENGTH[lv];
-    return { level: lv, text: out.text, tone: out.tone };
   }
 
   /* ---------- 验证码分格输入 ---------- */
@@ -155,7 +85,6 @@ window.SM_FORM = (function () {
     email: function (v) { return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v) ? '' : '邮箱格式不完整，检查拼写与域名'; },
     code: function (v) { return /^\d{6}$/.test(v) ? '' : '验证码是 6 位数字'; },
     name: function (v) { return v.length >= 2 && v.length <= 20 ? '' : '昵称需 2–20 个字符'; },
-    pwd: function (v) { return v.length >= 8 ? '' : '密码至少 8 个字符'; },
     agree: function (v) { return v ? '' : '请先阅读并同意协议'; }
   };
   function setErr(fieldEl, msg) {
@@ -185,6 +114,8 @@ window.SM_FORM = (function () {
       opener = document.activeElement;
       el.classList.add('is-open');
       el.removeAttribute('hidden');
+      /* 标记里写死 aria-hidden="true"，不开的话屏幕阅读器永远进不了这层 */
+      el.setAttribute('aria-hidden', 'false');
       if (opts.backdrop) { var bd = document.querySelector(opts.backdrop); if (bd) bd.classList.add('is-open'); }
       var target = el.querySelector('[data-autofocus]') || focusables()[0];
       if (target) target.focus();
@@ -207,7 +138,11 @@ window.SM_FORM = (function () {
       if (opts.backdrop) { var bd = document.querySelector(opts.backdrop); if (bd) bd.classList.remove('is-open'); }
       if (keyHandler) document.removeEventListener('keydown', keyHandler);
       /* 只归还给仍然可见的触发元素：面板切换后原焦点可能已随表单收起 */
-      if (opener && document.contains(opener) && (opener.offsetWidth || opener.offsetHeight)) opener.focus();
+      var restored = !!(opener && document.contains(opener) && (opener.offsetWidth || opener.offsetHeight));
+      if (restored) opener.focus();
+      /* 交还不回来就先撤掉焦点：把仍持有焦点的子树标成 aria-hidden 是 ARIA 违规 */
+      else if (el.contains(document.activeElement)) document.activeElement.blur();
+      el.setAttribute('aria-hidden', 'true');
       if (opts.onClose) opts.onClose();
     }
     var api = { open: open, close: close, toggle: function () { el.classList.contains('is-open') ? close() : open(); } };
@@ -224,7 +159,7 @@ window.SM_FORM = (function () {
   }
 
   return {
-    esc: esc, hash: hash, qr: qr, strength: strength, otp: otp,
+    esc: esc, otp: otp,
     countdown: countdown, busy: busy, remember: remember,
     rules: rules, setErr: setErr, layer: layer
   };

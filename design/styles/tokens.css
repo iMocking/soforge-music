@@ -6,6 +6,12 @@
 
 /* ---------- 1. Primitives ---------- */
 :root {
+  /* 首字块（头像 / 三方登录 / 艺人字母块）的字色是原始值而非语义值：这些块的面是
+     oklch 定明度色块，不随主题翻面，所以字色也不能翻——近白在任何色相上都有 ≥4.5:1。
+     面本身不能提成令牌：var() 在声明元素的计算值里就被替换掉，:root 上的令牌看不见
+     各块自带的 --h（实测两个 --h 不同的元素算出同一条渐变），色相会全塌成强调色。 */
+  --tile-ink: #fffdf7;
+
   /* 中性阶（暗场） */
   --n-0:  #06070a;
   --n-5:  #0b0d12;
@@ -54,6 +60,9 @@
 
 /* ---------- 2. Semantic · 主题 ---------- */
 
+/* 每套主题的 --text-2 / --text-3 都要在该主题自己的 --surface-3 与 --surface-solid 上
+   跑到 4.5:1 以上——三级灰是列表序号、规格读数这类小字号，落点常是抬起来的表面而非页面底色。 */
+
 /* 墨夜 Obsidian —— 默认，OLED 近黑 + 冷白光环 */
 html[data-theme="obsidian"] {
   color-scheme: dark;
@@ -69,7 +78,7 @@ html[data-theme="obsidian"] {
   --line-strong:   rgba(255,255,255,.20);
   --text:          #f2f5f8;
   --text-2:        #b9c2cd;
-  --text-3:        #79838f;
+  --text-3:        #828b97;
   --text-inv:      #0a0c10;
   --scrim:         linear-gradient(180deg, rgba(6,7,10,.55) 0%, rgba(6,7,10,.28) 32%, rgba(6,7,10,.82) 78%, #06070a 100%);
   --art-blur:      64px;
@@ -95,7 +104,7 @@ html[data-theme="abyss"] {
   --line-strong:   rgba(150,190,255,.26);
   --text:          #eef4ff;
   --text-2:        #b3c4e6;
-  --text-3:        #7285ab;
+  --text-3:        #7c8eb1;
   --text-inv:      #060a18;
   --scrim:         linear-gradient(180deg, rgba(7,11,26,.58) 0%, rgba(7,11,26,.26) 32%, rgba(7,11,26,.84) 78%, #070b1a 100%);
   --art-blur:      64px;
@@ -121,7 +130,7 @@ html[data-theme="ember"] {
   --line-strong:   rgba(255,214,158,.26);
   --text:          #fbf4e9;
   --text-2:        #d5c3ab;
-  --text-3:        #97836c;
+  --text-3:        #a2907c;
   --text-inv:      #160f06;
   --scrim:         linear-gradient(180deg, rgba(13,10,7,.55) 0%, rgba(13,10,7,.24) 32%, rgba(13,10,7,.84) 78%, #0d0a07 100%);
   --art-blur:      64px;
@@ -147,7 +156,7 @@ html[data-theme="verdant"] {
   --line-strong:   rgba(150,255,215,.26);
   --text:          #eefaf4;
   --text-2:        #adcec0;
-  --text-3:        #6d8d80;
+  --text-3:        #809d91;
   --text-inv:      #04140d;
   --scrim:         linear-gradient(180deg, rgba(6,16,12,.55) 0%, rgba(6,16,12,.24) 32%, rgba(6,16,12,.84) 78%, #06100c 100%);
   --art-blur:      64px;
@@ -173,7 +182,7 @@ html[data-theme="plasma"] {
   --line-strong:   rgba(225,170,255,.28);
   --text:          #f7f0ff;
   --text-2:        #cbb8e8;
-  --text-3:        #8e7aab;
+  --text-3:        #9a88b4;
   --text-inv:      #140a1e;
   --scrim:         linear-gradient(180deg, rgba(8,6,15,.52) 0%, rgba(8,6,15,.2) 34%, rgba(8,6,15,.84) 78%, #08060f 100%);
   --art-blur:      60px;
@@ -199,7 +208,7 @@ html[data-theme="linen"] {
   --line-strong:   rgba(28,26,22,.26);
   --text:          #1b1a17;
   --text-2:        #4a473f;
-  --text-3:        #6b6659;
+  --text-3:        #615d51;
   --text-inv:      #fffdf7;
   --scrim:         linear-gradient(180deg, rgba(244,241,234,.62) 0%, rgba(244,241,234,.34) 32%, rgba(244,241,234,.88) 78%, #f4f1ea 100%);
   --art-blur:      72px;

@@ -1,0 +1,102 @@
+<!doctype html>
+<!--
+  SOFORGE MUSIC · 运营后台工作台（设计稿）
+  外观层直接引用上一级的 tokens.css / base.css 与 sprite.js / forms.js：
+  三套界面（播放器 / 手机版 / 后台）共用同一批语义令牌与图标语言，
+  这里只新增 console 专属的密集数据面样式（styles/console.css）。
+-->
+<html lang="zh-CN" data-theme="obsidian" data-accent="moonlight" data-fx="on" data-density="normal" data-motion="on">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Soforge 运营后台 · 工作台设计稿</title>
+<meta name="color-scheme" content="dark light">
+<meta name="description" content="免费音乐播放器 Soforge 的运营后台工作台设计稿：总览、入库、曲库、音源、用户与角色、请求诊断、能力缺口。">
+<link rel="stylesheet" href="../styles/tokens.css">
+<link rel="stylesheet" href="../styles/base.css">
+<link rel="stylesheet" href="styles/console.css">
+</head>
+<body>
+<a class="skip-link" href="#cmain">跳到主内容</a>
+
+<div class="cwrap" id="cwrap" data-rail="full">
+  <aside class="crail" id="crail" aria-label="后台主导航"></aside>
+  <div class="cmain">
+    <header class="chead" id="chead" role="banner"></header>
+    <main class="cbody" id="cmain" tabindex="-1"></main>
+  </div>
+</div>
+
+<!-- 浮层：抽屉与对话框都在骨架之外，切视图时不会被重建，焦点陷阱才守得住。
+     隐藏用 visibility（base.css 的 .sheet/.dialog 已带），与播放器页同一套开合语义 -->
+<div class="backdrop" data-close></div>
+
+<aside class="sheet sheet--wide" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" aria-hidden="true">
+  <div class="sheet__head">
+    <h2 class="sheet__title" id="sheet-title">曲目详情</h2>
+    <button type="button" class="icon-btn icon-btn--sm" data-close style="margin-left:auto" aria-label="关闭详情抽屉">
+      <svg aria-hidden="true"><use href="#i-close"/></svg>
+    </button>
+  </div>
+  <div class="sheet__body"></div>
+  <div class="sheet__ft"></div>
+</aside>
+
+<!-- 改角色确认：把「库值变了但旧令牌还有效」写进确认文案，而不是事后再解释 -->
+<div class="dialog" id="dlg-role" role="dialog" aria-modal="true" aria-labelledby="dlg-role-t" aria-hidden="true">
+  <button type="button" class="icon-btn icon-btn--sm dialog__close" data-close aria-label="取消">
+    <svg aria-hidden="true"><use href="#i-close"/></svg>
+  </button>
+  <h2 class="dialog__title" id="dlg-role-t">确认变更角色</h2>
+  <div class="dialog__body" id="dlg-role-body"></div>
+  <div class="dialog__foot">
+    <button type="button" class="btn btn--ghost" data-close>取消</button>
+    <button type="button" class="btn btn--primary" id="dlg-role-ok" data-act="role-confirm" data-autofocus>写入库（下次登录生效）</button>
+  </div>
+</div>
+
+<!-- 音源 yaml：没有热更新端点，所以后台给的是可复制片段 + 重启指引 -->
+<div class="dialog" id="dlg-yaml" role="dialog" aria-modal="true" aria-labelledby="dlg-yaml-t" aria-hidden="true">
+  <button type="button" class="icon-btn icon-btn--sm dialog__close" data-close aria-label="关闭">
+    <svg aria-hidden="true"><use href="#i-close"/></svg>
+  </button>
+  <h2 class="dialog__title" id="dlg-yaml-t">配置片段（改文件 + 重启）</h2>
+  <div class="dialog__body" id="dlg-yaml-body"></div>
+  <div class="dialog__foot">
+    <button type="button" class="btn btn--ghost" data-close>知道了</button>
+    <button type="button" class="btn btn--primary" id="dlg-yaml-ok" data-act="copy" data-autofocus>复制这段 yaml</button>
+  </div>
+</div>
+
+<!-- 键盘索引：桌面后台的主操作走键盘 -->
+<div class="dialog" id="dlg-keys" role="dialog" aria-modal="true" aria-labelledby="dlg-keys-t" aria-hidden="true">
+  <button type="button" class="icon-btn icon-btn--sm dialog__close" data-close aria-label="关闭">
+    <svg aria-hidden="true"><use href="#i-close"/></svg>
+  </button>
+  <h2 class="dialog__title" id="dlg-keys-t">键盘操作</h2>
+  <div class="dialog__body">
+    <dl class="cdl">
+      <dt><kbd>/</kbd></dt><dd>聚焦曲库筛选框</dd>
+      <dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>上一页 / 下一页</dd>
+      <dt><kbd>Enter</kbd></dt><dd>打开当前行的详情抽屉</dd>
+      <dt><kbd>Esc</kbd></dt><dd>关闭抽屉、对话框或菜单</dd>
+      <dt><kbd>Tab</kbd></dt><dd>在浮层内循环，不会跑到背后的页面</dd>
+      <dt><kbd>Ctrl</kbd>+<kbd>Enter</kbd></dt><dd>在入库表单里提交</dd>
+      <dt><kbd>?</kbd></dt><dd>本表</dd>
+    </dl>
+    <p class="field__hint">表格行的选择、排序、筛选都是原生控件，浏览器键盘顺序即视觉顺序；
+      批量条与抽屉的操作没有隐藏手势，全部有可见入口。</p>
+  </div>
+  <div class="dialog__foot"><button type="button" class="btn btn--ghost" data-close data-autofocus>关闭</button></div>
+</div>
+
+<!-- 提示：aria-live 而不是抢焦点；同类只提示一次的做法沿用播放器 hooks/failureNotice -->
+<div class="toast-wrap" id="toasts" role="status" aria-live="polite" aria-atomic="false"></div>
+
+<script src="../scripts/sprite.js"></script>
+<script src="../scripts/data.js"></script>
+<script src="../scripts/forms.js"></script>
+<script src="scripts/cdata.js"></script>
+<script src="scripts/console.js"></script>
+</body>
+</html>

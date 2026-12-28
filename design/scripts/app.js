@@ -6,7 +6,7 @@
   'use strict';
 
   var D = window.SM_DATA;
-  var F = window.SM_FORM;          /* 浮层焦点陷阱 / 校验 / 发码 / 伪码，与 auth.html 同一份 */
+  var F = window.SM_FORM;          /* 浮层焦点陷阱 / 校验 / 验证码分格 / 倒计时，与 auth.html 同一份 */
   var $  = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
 
@@ -89,32 +89,28 @@
     try { localStorage.setItem(LS_AUTH, JSON.stringify(out)); } catch (e) { /* 隐私模式 */ }
     return out;
   }
-  /* auth.html 目前把方式写成中文（'密码登录'），这里两种都认 */
+  /* 登录方式收敛为邮箱验证码：method 存稳定 id，中文档位另存 methodLabel，
+     与 auth.js / mobile.js 共用同一个会话键。 */
   var METHOD = {
-    pwd: { code: 'pwd', label: '密码登录', icon: 'i-lock' },
-    sms: { code: 'sms', label: '短信登录', icon: 'i-phone' },
-    qr:  { code: 'qr',  label: '扫码登录', icon: 'i-qr' }
+    email: { code: 'email', label: '邮箱验证码登录', icon: 'i-mail' }
   };
-  function methodOf(v) {
-    if (v === 'sms' || v === '短信登录') return METHOD.sms;
-    if (v === 'qr' || v === '扫码登录') return METHOD.qr;
-    return METHOD.pwd;
-  }
   function maskAccount(v) {
     v = String(v || '').trim();
     if (/^1[3-9]\d{9}$/.test(v)) return v.slice(0, 3) + '****' + v.slice(7);
     if (v.indexOf('@') > 0) return v.slice(0, 1) + '***' + v.slice(v.indexOf('@'));
-    return v || D.user.phone;
+    return v || D.user.email;
   }
   function setSignedIn(on, patch) {
     state.signedIn = !!on;
     var out = { signedIn: !!on };
+    Object.keys(patch || {}).forEach(function (k) { out[k] = patch[k]; });
+    out.ts = Date.now();
     if (on) {
-      Object.keys(patch || {}).forEach(function (k) { out[k] = patch[k]; });
-      out.ts = Date.now();
-      state.account = out.account || D.user.phone;
+      state.account = out.account || D.user.email;
     } else {
-      state.account = '';
+      /* 退出要把方式与账号一并抹掉，否则认证页会读到上一次登录的残留 */
+      state.account = out.account = '';
+      out.method = ''; out.methodLabel = '';
     }
     patchAuth(out);
     updateAccountUI();
@@ -514,19 +510,25 @@
 
   /* ---------------------------- 队列 / 音乐库 ---------------------------- */
   function renderQueue() {
-    var total = D.tracks.reduce(function (s, t) { return s + t.dur; }, 0);
-    $('#queueCount').textContent = D.tracks.length + ' 首 · ' + Math.floor(total / 60) + ':' + pad(total % 60);
+    var total = state.order.reduce(function (s, oi) { return s + D.tracks[oi].dur; }, 0);
+    $('#queueCount').textContent = state.order.length + ' 首 · ' + Math.floor(total / 60) + ':' + pad(total % 60);
     $('#queueList').innerHTML =
       '<p class="queue__section">当前播放队列' + (state.src ? ' · 来自 ' + esc(state.src) : '') +
       ' · ' + (state.shuffle ? '随机' : '顺序') + '</p>' +
       state.order.map(function (oi, pos) {
         var t = D.tracks[oi], al = albumOf(t);
-        return rowHTML(t, al, pos, pos === state.idx, { del: true });
+        return rowHTML(t, al, pos, pos === state.idx, { del: true, grip: true });
       }).join('');
   }
   function rowHTML(t, al, pos, playing, opts) {
     opts = opts || {};
-    var side = '<span class="row__dur">' + mmss(t.dur) + '</span>';
+    var side = '';
+    if (opts.grip) {
+      side += '<button class="icon-btn icon-btn--sm row__grip" type="button" title="拖动或按 ↑ / ↓ 调整顺序"' +
+        ' aria-label="调整 ' + esc(t.title) + ' 的播放顺序"><i aria-hidden="true"></i><i aria-hidden="true"></i>' +
+        '<i aria-hidden="true"></i></button>';
+    }
+    side += '<span class="row__dur">' + mmss(t.dur) + '</span>';
     if (opts.more !== false) {
       side += '<button class="icon-btn icon-btn--sm row__more" aria-label="' + esc(t.title) + ' 更多操作"' +
         ' data-more="' + t.id + '"><svg aria-hidden="true"><use href="#i-more"/></svg></button>';
@@ -535,7 +537,9 @@
       side += '<button class="icon-btn icon-btn--sm del" aria-label="从队列移除 ' + esc(t.title) + '"' +
         ' data-del="' + t.id + '"><svg aria-hidden="true"><use href="#i-trash"/></svg></button>';
     }
-    return '<div class="row queue__row' + (playing ? ' is-playing' : '') + '" data-track="' + t.id + '" tabindex="0" role="button" aria-label="播放 ' + esc(t.title) + '">' +
+    return '<div class="row queue__row' + (playing ? ' is-playing' : '') + '" data-track="' + t.id + '"' +
+      (opts.grip ? ' draggable="true"' : '') + (playing ? ' aria-current="true"' : '') +
+      ' tabindex="0" role="button" aria-label="播放 ' + esc(t.title) + '">' +
       '<div class="row__thumb"><img src="' + al.art + '" alt=""><span class="row__num">' + pad(pos + 1) + '</span>' +
       '<span class="eq row__eq" aria-hidden="true"><i></i><i></i><i></i></span>' +
       '<button class="row__play" tabindex="-1" aria-hidden="true"><svg><use href="#i-play"/></svg></button></div>' +
@@ -546,9 +550,22 @@
   }
   function markQueueActive() {
     /* 播放态形制要同时落在队列、收藏、搜索结果与详情页的行上 */
+    var cur = track().id;
     $$('.queue__row').forEach(function (r) {
-      r.classList.toggle('is-playing', r.dataset.track === track().id);
+      var on = r.dataset.track === cur;
+      r.classList.toggle('is-playing', on);
+      if (on) r.setAttribute('aria-current', 'true'); else r.removeAttribute('aria-current');
     });
+  }
+  function reorderQueue(from, to) {
+    var n = state.order.length;
+    if (from === to || from < 0 || to < 0 || from >= n || to >= n) return false;
+    var curId = track().id;
+    var moved = state.order.splice(from, 1)[0];
+    state.order.splice(to, 0, moved);
+    state.idx = Math.max(0, state.order.indexOf(idxOfTrack(curId)));
+    renderQueue(); markQueueActive();
+    return true;
   }
 
   function renderLibrary() {
@@ -559,9 +576,14 @@
         (t && t.spec.bits >= 24 ? 'Hi-Res' : '无损'), al.name + ' 专辑封面');
     }).join('');
 
+    $('#catalogCount').textContent = D.tracks.length + ' 首';
+    $('#catalogList').innerHTML = D.tracks.map(function (t, i) {
+      return rowHTML(t, albumOf(t), i, t.id === track().id);
+    }).join('');
+
     $('#plCards').innerHTML = D.playlists.map(function (p) {
       return cardHTML('pl', p.id, p.art, p.name, p.count + ' 首 · ' + p.owner,
-        p.mine ? '自建' : '编辑精选', p.name + ' 歌单封面');
+        p.mine ? '自建' : '编辑精选', p.name + ' 歌单封面', p.mine);
     }).join('');
 
     var favs = D.tracks.filter(function (t) { return state.liked[t.id]; });
@@ -570,11 +592,15 @@
       return rowHTML(t, albumOf(t), i, t.id === track().id);
     }).join('') : '<div class="empty"><svg><use href="#i-heart"/></svg><p>还没有收藏，按 H 收藏当前曲目</p></div>';
   }
-  /* 卡片：整面可点＝进详情，右下角悬浮＝直接开播，两个命中区互不遮挡 */
-  function cardHTML(kind, id, art, title, sub, tag, alt) {
+  /* 卡片：整面可点＝进详情，右下角悬浮＝直接开播，两个命中区互不遮挡；
+     自建歌单右上角多一枚管理钮（与卡面同级，不嵌套在按钮里） */
+  function cardHTML(kind, id, art, title, sub, tag, alt, manage) {
     var ref = kind + ':' + id;
     return '<div class="card" data-kind="' + kind + '" data-id="' + id + '">' +
       '<div class="card__art"><img src="' + art + '" alt="' + esc(alt || title) + ' 封面">' +
+      (manage ? '<button class="card__manage" type="button" data-manage="' + esc(id) + '"' +
+        ' aria-label="管理歌单" title="管理歌单 · ' + esc(title) + '">' +
+        '<svg aria-hidden="true"><use href="#i-list"/></svg></button>' : '') +
       '<button class="card__fab" type="button" data-play="' + ref + '" aria-label="立即播放《' + esc(title) + '》">' +
       '<svg><use href="#i-play"/></svg></button></div>' +
       '<div class="card__title">' + esc(title) + '</div>' +
@@ -585,8 +611,275 @@
   }
 
   /* ======================================================================
+     歌单管理 / 添加到歌单（设计稿不接服务端：只改内存名册 D.playlists）
+     ====================================================================== */
+  var manageLayer = null, addPlLayer = null, manageId = '', addPlTrackId = '', plmConfirmAct = '';
+  var plSeq = D.playlists.length;
+
+  function myPlaylistOf(id) {
+    return D.playlists.filter(function (p) { return p.id === id && p.mine; })[0] || null;
+  }
+  function nextPlId() {
+    var id;
+    do { plSeq += 1; id = 'p' + plSeq; } while (playlistById(id));
+    return id;
+  }
+  /* 登录后显示歌单同步条；设计稿只演示 synced 一态，其余相位与文案见 README */
+  function updatePlSync() {
+    var bar = $('#plSync');
+    if (!bar) return;
+    var on = !!state.signedIn;
+    bar.hidden = !on;
+    if (!on) return;
+    bar.dataset.phase = 'synced';
+    $('#plSyncLabel').textContent = '歌单已同步';
+    $('#btnPlSyncRetry').hidden = true;
+  }
+  function plmSummaryText(p) {
+    if (p.count > p.ids.length) {
+      return '自建歌单 · 名册 ' + p.count + ' 首 · 演示只列 ' + p.ids.length + ' 首示例';
+    }
+    return '自建歌单 · 共 ' + p.ids.length + ' 首';
+  }
+  function renderManage() {
+    var p = myPlaylistOf(manageId);
+    if (!p) { if (manageLayer.isOpen()) manageLayer.close(); return; }
+    $('#plmMain').hidden = false;
+    $('#plmConfirm').hidden = true;
+    $('#plmTitle').textContent = p.name;
+    $('#plmSummary').textContent = plmSummaryText(p);
+    $('#btnPlPlay').disabled = !p.ids.length;
+    $('#btnPlClear').disabled = !p.ids.length;
+    $('#plmTracks').innerHTML = p.ids.length ? p.ids.map(function (tid, i) {
+      var t = trackById(tid);
+      var label = t ? t.title : tid;
+      var main = t
+        ? '<button class="pl-row__main" type="button" data-plm-play="' + esc(tid) + '" aria-label="播放 ' + esc(label) + '">' +
+          '<span class="pl-row__title">' + esc(label) + '</span>' +
+          '<span class="pl-row__meta">' + esc(t.artist) + ' · ' + esc(albumOf(t).name) + '</span></button>'
+        : '<div class="pl-row__main pl-row__main--missing">' +
+          '<span class="pl-row__title">不在当前曲库</span>' +
+          '<span class="pl-row__meta">' + esc(tid) + ' · 同步时仍会保留</span></div>';
+      return '<div class="pl-row" role="listitem" data-key="' + esc(tid) + '">' + main +
+        '<span class="pl-row__dur">' + (t ? mmss(t.dur) : '—') + '</span>' +
+        '<button class="icon-btn icon-btn--sm" type="button" data-plm-move="-1"' + (i === 0 ? ' disabled' : '') +
+        ' aria-label="上移 ' + esc(label) + '" title="上移"><svg class="is-up" aria-hidden="true"><use href="#i-chevron-down"/></svg></button>' +
+        '<button class="icon-btn icon-btn--sm" type="button" data-plm-move="1"' + (i === p.ids.length - 1 ? ' disabled' : '') +
+        ' aria-label="下移 ' + esc(label) + '" title="下移"><svg aria-hidden="true"><use href="#i-chevron-down"/></svg></button>' +
+        '<button class="icon-btn icon-btn--sm del" type="button" data-plm-remove="' + esc(tid) +
+        '" aria-label="从歌单移除 ' + esc(label) + '" title="移出歌单"><svg aria-hidden="true"><use href="#i-trash"/></svg></button>' +
+        '</div>';
+    }).join('') : '<div class="empty pl-empty"><svg aria-hidden="true"><use href="#i-list"/></svg>' +
+      '<p>这张歌单还没有曲目</p><p class="badge-note">从曲库或收藏曲目里把歌加进来</p></div>';
+  }
+  function openManage(id) {
+    var p = myPlaylistOf(id);
+    if (!p) return;
+    manageId = id;
+    plmConfirmAct = '';
+    F.setErr($('#f-plm-name'), '');
+    $('#in-plm-name').value = p.name;
+    renderManage();
+    manageLayer.open();
+  }
+  function openPlmConfirm(act) {
+    var p = myPlaylistOf(manageId);
+    if (!p) return;
+    if (act === 'clear' && !p.ids.length) return;
+    plmConfirmAct = act;
+    $('#plmMain').hidden = true;
+    $('#plmConfirm').hidden = false;
+    if (act === 'delete') {
+      $('#plmTitle').textContent = '删除歌单';
+      $('#plmSummary').textContent = '删除《' + p.name + '》？本机与服务端上的这份歌单都会删除，曲目本身不受影响。';
+      $('#btnPlmOk').textContent = '确认删除';
+    } else {
+      $('#plmTitle').textContent = '清空曲目';
+      $('#plmSummary').textContent = '清空《' + p.name + '》里的全部曲目？歌单本身会保留。';
+      $('#btnPlmOk').textContent = '确认清空';
+    }
+    $('#btnPlmCancel').focus();
+  }
+  function closePlmConfirm() {
+    plmConfirmAct = '';
+    var p = myPlaylistOf(manageId);
+    if (!p) return;
+    $('#in-plm-name').value = p.name;
+    renderManage();
+  }
+  function applyPlmConfirm() {
+    var p = myPlaylistOf(manageId);
+    if (!p) return;
+    var act = plmConfirmAct;
+    plmConfirmAct = '';
+    if (act === 'delete') {
+      var idx = D.playlists.indexOf(p);
+      if (idx >= 0) D.playlists.splice(idx, 1);
+      manageLayer.close();
+      renderLibrary();
+      toast('已删除歌单 · ' + p.name, 'i-trash');
+      return;
+    }
+    if (act === 'clear') {
+      p.ids = [];
+      p.count = 0;
+      renderLibrary();
+      renderManage();
+      toast('已清空歌单 · ' + p.name, 'i-trash');
+    }
+  }
+  function onPlmRename(e) {
+    if (e) e.preventDefault();
+    var p = myPlaylistOf(manageId);
+    if (!p) return;
+    var name = $('#in-plm-name').value.trim();
+    if (!name) { F.setErr($('#f-plm-name'), '歌单名称不能为空'); $('#in-plm-name').focus(); return; }
+    if (name.length > 40) { F.setErr($('#f-plm-name'), '歌单名称最长 40 字'); return; }
+    F.setErr($('#f-plm-name'), '');
+    if (name === p.name) return;
+    p.name = name;
+    $('#in-plm-name').value = name;
+    renderLibrary();
+    renderManage();
+    toast('已重命名歌单 · ' + name, 'i-edit');
+  }
+  function onPlmTracksClick(e) {
+    var p = myPlaylistOf(manageId);
+    if (!p) return;
+    var hit;
+    if ((hit = e.target.closest('[data-plm-play]'))) {
+      var t = trackById(hit.dataset.plmPlay);
+      if (!t) return;
+      manageLayer.close();
+      playTrackById(t.id);
+      return;
+    }
+    if ((hit = e.target.closest('[data-plm-move]'))) {
+      var key = hit.closest('.pl-row').dataset.key;
+      var i = p.ids.indexOf(key);
+      var to = i + (+hit.dataset.plmMove);
+      if (i < 0 || to < 0 || to >= p.ids.length) return;
+      p.ids.splice(i, 1);
+      p.ids.splice(to, 0, key);
+      renderManage();
+      toast('已调整歌单顺序 · 第 ' + (to + 1) + ' 位', 'i-list');
+      return;
+    }
+    if ((hit = e.target.closest('[data-plm-remove]'))) {
+      var rid = hit.dataset.plmRemove;
+      var at = p.ids.indexOf(rid);
+      if (at < 0) return;
+      p.ids.splice(at, 1);
+      p.count = Math.max(0, p.count - 1);
+      var rt = trackById(rid);
+      renderLibrary();
+      renderManage();
+      toast('已从歌单移除 · ' + (rt ? rt.title : rid), 'i-trash');
+    }
+  }
+  function playManaged() {
+    var p = myPlaylistOf(manageId);
+    if (!p) return;
+    var ts = p.ids.map(trackById).filter(Boolean);
+    if (!ts.length) { toast('这里还没有可播放的曲目', 'i-alert'); return; }
+    manageLayer.close();
+    playList(ts, ts[0].id, p.name);
+    toast('播放全部 · ' + p.name + '（' + ts.length + ' 首）', 'i-play');
+  }
+  function addPlListHTML(t) {
+    var mine = D.playlists.filter(function (p) { return p.mine; });
+    if (!mine.length) return '<p class="pl-pick__empty">还没有自建歌单，可以在下面新建一张。</p>';
+    return mine.map(function (p) {
+      var has = p.ids.indexOf(t.id) >= 0;
+      return '<button class="pl-pick__item" type="button" data-addpl="' + esc(p.id) + '"' +
+        (has ? ' aria-pressed="true"' : '') + '>' +
+        '<span class="pl-pick__name">' + esc(p.name) + '</span>' +
+        '<span class="pl-pick__meta">' + (has ? '已在歌单' : p.count + ' 首') + '</span>' +
+        '<svg aria-hidden="true"><use href="#' + (has ? 'i-check' : 'i-plus') + '"/></svg>' +
+        '</button>';
+    }).join('');
+  }
+  function renderAddPl() {
+    var t = trackById(addPlTrackId);
+    if (!t) return;
+    $('#addPlTrack').textContent = t.title;
+    $('#addPlList').innerHTML = addPlListHTML(t);
+  }
+  function openAddPl(id) {
+    var t = trackById(id);
+    if (!t) return;
+    addPlTrackId = id;
+    $('#in-addpl-name').value = '';
+    F.setErr($('#f-addpl-name'), '');
+    renderAddPl();
+    addPlLayer.open();
+  }
+  function addPlClick(e) {
+    var hit = e.target.closest('[data-addpl]');
+    if (!hit) return;
+    var t = trackById(addPlTrackId), p = playlistById(hit.dataset.addpl);
+    if (!t || !p || !p.mine) return;
+    if (p.ids.indexOf(t.id) >= 0) { toast('《' + p.name + '》里已有这首', 'i-info'); return; }
+    p.ids.push(t.id);
+    p.count += 1;
+    renderAddPl();
+    renderLibrary();
+    toast('已加入《' + p.name + '》', 'i-check');
+  }
+  function onAddPlNew(e) {
+    if (e) e.preventDefault();
+    var t = trackById(addPlTrackId);
+    if (!t) return;
+    var name = $('#in-addpl-name').value.trim();
+    if (!name) { F.setErr($('#f-addpl-name'), '歌单名称不能为空'); $('#in-addpl-name').focus(); return; }
+    if (name.length > 40) { F.setErr($('#f-addpl-name'), '歌单名称最长 40 字'); return; }
+    F.setErr($('#f-addpl-name'), '');
+    var p = {
+      id: nextPlId(), name: name, count: 1, art: 'assets/art/cover-mist.jpg',
+      owner: me.name, desc: '新建的自建歌单（演示）', tags: ['自建'],
+      plays: '0', subs: '0', ids: [t.id], mine: true
+    };
+    D.playlists.push(p);
+    $('#in-addpl-name').value = '';
+    renderAddPl();
+    renderLibrary();
+    toast('已新建歌单并加入 · ' + name, 'i-check');
+  }
+  function bindPlaylistUI() {
+    manageLayer = mkLayer($('#dlgPlManage'), {
+      backdrop: '#backdrop',
+      onClose: function () { manageId = ''; plmConfirmAct = ''; }
+    });
+    addPlLayer = mkLayer($('#dlgAddPl'), {
+      backdrop: '#backdrop',
+      onClose: function () { addPlTrackId = ''; }
+    });
+    $('#formPlRename').addEventListener('submit', onPlmRename);
+    $('#in-plm-name').addEventListener('input', function () {
+      if ($('#f-plm-name').classList.contains('is-invalid')) F.setErr($('#f-plm-name'), '');
+    });
+    $('#plmTracks').addEventListener('click', onPlmTracksClick);
+    $('#btnPlPlay').addEventListener('click', playManaged);
+    $('#btnPlClear').addEventListener('click', function () { openPlmConfirm('clear'); });
+    $('#btnPlDelete').addEventListener('click', function () { openPlmConfirm('delete'); });
+    $('#btnPlmCancel').addEventListener('click', closePlmConfirm);
+    $('#btnPlmOk').addEventListener('click', applyPlmConfirm);
+    $('#addPlList').addEventListener('click', addPlClick);
+    $('#formAddPl').addEventListener('submit', onAddPlNew);
+    $('#in-addpl-name').addEventListener('input', function () {
+      if ($('#f-addpl-name').classList.contains('is-invalid')) F.setErr($('#f-addpl-name'), '');
+    });
+    $('#plCards').addEventListener('click', function (e) {
+      var hit = e.target.closest('[data-manage]');
+      if (!hit) return;
+      e.stopPropagation();
+      openManage(hit.dataset.manage);
+    });
+  }
+
+  /* ======================================================================
      账户 / 搜索 / 详情 / 个人中心
-     浮层、校验、倒计时、伪二维码全部复用共享层 SM_FORM，与 auth.html 同形制。
+     浮层、校验、倒计时、验证码分格全部复用共享层 SM_FORM，与 auth.html 同形制。
      除登录态（soforge-music-auth-v1）外，这一层不新增任何存储键。
      ====================================================================== */
 
@@ -748,6 +1041,7 @@
     var unread = on ? D.notifications.filter(function (n) { return n.unread; }).length : 0;
     $('#menuUnread').hidden = !unread;
     $('#menuUnread').textContent = unread;
+    updatePlSync();
     refreshMe();
   }
   /* 个人中心重渲染分两种：登录态变了走整块，只是数值变了只换头部与分区，
@@ -761,37 +1055,14 @@
     renderMePane();
   }
 
-  /* ---------- 登录门禁 ---------- */
-  var GATE_TITLE = {
-    pwd: ['密码登录', '用手机号、邮箱或用户 ID 加密码进入。演示环境不接服务端。'],
-    sms: ['短信验证码登录', '下发为演示占位，任意 6 位数字都能通过。'],
-    qr: ['扫码登录', '占位码形制不可被真实扫描，用右下按钮模拟结果。']
-  };
-  function setGateTab(v) {
-    $$('#gateTabs [data-gate]').forEach(function (b) {
-      var on = b.dataset.gate === v;
-      b.setAttribute('aria-selected', String(on));
-      b.tabIndex = on ? 0 : -1;
-    });
-    $$('#dlgLogin [data-gpane]').forEach(function (p) { p.hidden = p.dataset.gpane !== v; });
-    $('#gateTitle').textContent = '登录后继续 · ' + GATE_TITLE[v][0];
-    $('#gateSub').textContent = GATE_TITLE[v][1];
-    /* 自动聚焦的目标要跟着分区走：指向已隐藏的输入框会让焦点落不进对话框 */
-    var af = { pwd: '#in-gate-acc', sms: '#in-gate-phone', qr: '#btnQrRefresh' };
-    $$('#dlgLogin [data-autofocus]').forEach(function (n) { n.removeAttribute('data-autofocus'); });
-    if ($(af[v])) $(af[v]).setAttribute('data-autofocus', '');
-    if (v === 'qr') startGateQr(); else stopGateQr();
-  }
+  /* ---------- 登录门禁（邮箱验证码） ---------- */
+  var gateSeq = 0;
   function openGate(then) {
     pendingAfterAuth = then || null;
+    gateSeq++;
     gateLayer.open();
   }
-  function accErr(v) {
-    if (!v) return '填手机号、邮箱或用户 ID';
-    if (F.rules.phone(v) === '' || F.rules.email(v) === '') return '';
-    if (/^[A-Za-z0-9_-]{6,24}$/.test(v)) return '';   /* SF-2077-4416 这类 ID */
-    return '不像手机号 / 邮箱 / 用户 ID，检查有没有多打的空格';
-  }
+  function emailErr(v) { return F.rules.email(String(v || '').trim()); }
   function finishSignIn(kind, account) {
     var m = METHOD[kind];
     setSignedIn(true, { method: m.code, methodLabel: m.label, account: maskAccount(account) });
@@ -800,32 +1071,6 @@
     gateLayer.close();
     toast(m.label + '成功 · ' + maskAccount(account), m.icon);
     if (then) then();
-  }
-  /* 扫码：状态机 live → scanned →（自动）登录；live →（90s）expired */
-  var gateQrTimers = [];
-  function setGateQr(s) {
-    $('#qrGate').setAttribute('data-state', s);
-    var st = $('#qrGateState');
-    st.setAttribute('data-state', s);
-    st.innerHTML = s === 'scanned'
-      ? '<svg aria-hidden="true"><use href="#i-check"/></svg><span>已扫码，请在手机上确认</span>'
-      : s === 'expired'
-        ? '<svg aria-hidden="true"><use href="#i-alert"/></svg><span>二维码已过期</span>'
-        : '<svg aria-hidden="true"><use href="#i-scan"/></svg><span>等待扫码</span>';
-    $$('#gp-qr [data-gq]').forEach(function (b) {
-      /* 扫码确认后两条模拟按钮失去意义，禁用比置灰文案更诚实 */
-      b.disabled = s === 'scanned';
-    });
-  }
-  function stopGateQr() {
-    gateQrTimers.forEach(clearTimeout);
-    gateQrTimers = [];
-  }
-  function startGateQr() {
-    stopGateQr();
-    F.qr($('#qrGate'));
-    setGateQr('live');
-    gateQrTimers.push(setTimeout(function () { setGateQr('expired'); }, 90000));
   }
 
   /* ---------- 详情视图 ---------- */
@@ -882,7 +1127,7 @@
       '<svg aria-hidden="true"><use href="#i-download"/></svg><span>下载</span></button>' +
       '<button class="icon-btn icon-btn--ghost" type="button" data-dshare aria-label="分享链接">' +
       '<svg aria-hidden="true"><use href="#i-share"/></svg></button>' +
-      '<span class="detail__num">' + esc(state.signedIn ? '已同步到 ' + maskAccount(state.account) : '登录后同步收藏与离线') + '</span>' +
+      '<span class="detail__num">' + esc(state.signedIn ? '已登录 · ' + maskAccount(state.account) : '登录后同步队列、收藏与歌单') + '</span>' +
       '</div></div>';
   }
   function openDetail(kind, id) {
@@ -894,7 +1139,12 @@
     setView('detail');
     fill($('#detailList'), skRows(Math.min(6, x.tracks.length || 3)), function () {
       if (!x.tracks.length) return emptyHTML('i-inbox', '这个合集还没有收录曲目', '演示名册里它的 ids 为空。');
-      return '<p class="queue__section">全部曲目 · ' + x.tracks.length + ' 首</p>' +
+      /* 名册的 count 是线上口径，ids 只给了示例曲目，这里如实标出来免得走查当成 bug */
+      var claimed = parseInt(x.nums[0], 10);
+      var partial = !!(claimed && claimed !== x.tracks.length);
+      var note = partial
+        ? '<span class="h-kicker">名册共 ' + claimed + ' 首 · 这里只放 ' + x.tracks.length + ' 首示例</span>' : '';
+      return '<p class="queue__section">' + (partial ? '示例曲目' : '全部曲目') + ' · ' + x.tracks.length + ' 首' + note + '</p>' +
         x.tracks.map(function (t, i) { return rowHTML(t, albumOf(t), i, t.id === track().id); }).join('');
     });
   }
@@ -989,6 +1239,7 @@
       toast('已排到下一首 · ' + t.title, 'i-next');
       return;
     }
+    if (act === 'addpl') { openAddPl(id); return; }
     if (act === 'like') {
       state.liked[id] = !state.liked[id];
       if (t.id === track().id) updateLike();
@@ -1240,17 +1491,12 @@
     };
     var chev = '<svg class="cell__chev" aria-hidden="true"><use href="#i-chevron-right"/></svg>';
     return '<div class="cells">' +
-      /* 改密码 / 换绑手机的完整流程在认证页，这里只作入口 */
-      '<a class="cell cell--stack" href="auth.html">' + one('i-lock', '修改密码', '上次修改 4 个月前，建议每 12 个月更换一次', chev) + '</a>' +
-      '<a class="cell cell--stack" href="auth.html">' + one('i-phone', '换绑手机号', '当前 ' + me.phone + '，换绑需原号接收验证码', chev) + '</a>' +
-      '<a class="cell cell--stack" href="auth.html">' + one('i-mail', '备份邮箱', me.email + ' · 用于账号找回', chev) + '</a>' +
-      '<div class="cell cell--stack">' + one('i-shield', '两步验证', '登录时额外向手机索要验证码',
-        '<span class="switch" role="switch" tabindex="0" aria-checked="' + state.twoFA + '"' +
-        ' aria-label="两步验证" id="sw2FA"><span class="switch__track"><span class="switch__thumb"></span></span></span>') + '</div>' +
+      '<div class="cell cell--stack">' + one('i-mail', '登录邮箱', me.email + ' · 验证码 5 分钟内有效，60 秒后可重发', '') + '</div>' +
+      '<div class="cell cell--stack">' + one('i-shield', '登录方式', '邮箱验证码登录 · 首次登录自动创建账号，未设密码', '') + '</div>' +
       '<button class="cell cell--stack" type="button" data-me-pane-go="devices">' +
       one('i-monitor', '登录设备', devList.length + ' 台设备在线，最近 12 分钟内有心跳', chev) + '</button>' +
       '<button class="cell cell--stack" type="button" data-act="sessions">' +
-      one('i-logout', '退出本机登录', '退出后收藏与队列草稿仍可稍后恢复', chev) + '</button>' +
+      one('i-logout', '退出本机登录', '退出后本机队列与偏好保留，账号停止同步', chev) + '</button>' +
       '<button class="cell cell--stack cell--danger" type="button" data-act="cancel">' +
       one('i-ban', '注销账号', '数据保留 30 天后清除，会员余额不退', chev) + '</button>' +
       '</div><p class="badge-note" style="margin-top:var(--sp-4)">注销为演示动作：确认后仅清除本机登录态。</p>';
@@ -1268,11 +1514,14 @@
         '<span class="cell__d">' + esc(dv.place) + ' · ' + esc(dv.last) + '</span></span>' + tail + '</div>';
     }).join('') + '</div>' +
       '<p class="badge-note" style="margin-top:var(--sp-4)">' +
-      '母带档上限 5 台设备，当前 ' + devList.length + ' 台。下线后该设备需要重新扫码。</p>';
+      '母带档上限 5 台设备，当前 ' + devList.length + ' 台。下线后该设备需要重新用邮箱验证码登录。</p>';
   }
 
   /* ---------- 搜索 ---------- */
-  var STABS = ['全部'].concat(D.searchTabs);
+  /* 名册的 searchTabs 只有五个分类，「全部」这一格由播放器补上 */
+  var STABS = ['全部'].concat(D.searchTabs.filter(function (x) { return x !== '全部'; }));
+  /* 分类名 → searchSets 的键：点建议词时判断当前分类能否接住 */
+  var TABSET = { 单曲: 'tracks', 歌手: 'artists', 专辑: 'albums', 歌单: 'pls', 歌词: 'lyrics' };
   function renderSearchTabs() {
     $('#searchTabs').innerHTML = STABS.map(function (n) {
       var on = n === state.searchTab;
@@ -1422,7 +1671,7 @@
     }).join('') + '</div>';
   }
   var searchTimer = null;
-  function runSearch(immediate) {
+  function runSearch(immediate, sk) {
     var host = $('#searchBody');
     if (!host) return;
     var body = searchBodyHTML();
@@ -1439,10 +1688,16 @@
       return;
     }
     clearTimeout(searchTimer);
+    /* 首次进搜索视图先给一段骨架，与个人中心/详情页同一套节奏 */
+    if (sk) { fill(host, sk, function () { return body; }); return; }
     searchTimer = setTimeout(function () { host.innerHTML = body; }, 220);
   }
   function openSearch() {
     setView('search');
+    /* 进视图就要有内容：空查询落在一屏热搜词上，而不是一片空白 */
+    var host = $('#searchBody');
+    if (host && !host.innerHTML.trim()) runSearch(false, skRows(3) + skCards(3));
+    else runSearch(true);
     var el = $('#inSearch');
     if (el) setTimeout(function () { el.focus(); el.select(); }, state.motion ? 0 : 120);
   }
@@ -1572,7 +1827,11 @@
     });
     gateLayer = mkLayer($('#dlgLogin'), {
       backdrop: '#backdrop',
-      onClose: function () { pendingAfterAuth = null; stopGateQr(); if (stopCode) { stopCode(); stopCode = null; } }
+      onClose: function () {
+        pendingAfterAuth = null; gateSeq++;
+        if (stopCode) { stopCode(); stopCode = null; }
+        F.busy($('#btnGateEmail'), false);
+      }
     });
     pfLayer = mkLayer($('#dlgProfile'), { backdrop: '#backdrop' });
     cfLayer = mkLayer($('#dlgConfirm'), { backdrop: '#backdrop' });
@@ -1581,83 +1840,61 @@
     rowLayer = mkLayer($('#rowMenu'), {});
 
     gateOtp = F.otp($('#otpGate'));
-    F.remember($('#btnGatePwd')); F.remember($('#btnGateSms'));
-    F.qr($('#qrGate')); setGateQr('live');
+    F.remember($('#btnGateEmail'));
 
     $('#btnAccount').addEventListener('click', function () {
       if (state.signedIn) acctLayer.toggle(); else openGate();
     });
     $('#btnMeSignin').addEventListener('click', function () { openGate(function () { gotoMe('profile'); }); });
 
-    /* 登录方式切换 */
-    $$('#gateTabs [data-gate]').forEach(function (b, i, all) {
-      b.addEventListener('click', function () { setGateTab(b.dataset.gate); });
-      b.addEventListener('keydown', function (ev) {
-        if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
-        var n = (i + (ev.key === 'ArrowRight' ? 1 : all.length - 1)) % all.length;
-        all[n].focus(); setGateTab(all[n].dataset.gate); ev.preventDefault();
-      });
-    });
-    setGateTab('pwd');
-
-    /* 密码 */
-    $('#gp-pwd').addEventListener('submit', function (e) {
-      e.preventDefault();
-      var acc = $('#in-gate-acc').value.trim(), pw = $('#in-gate-pw').value;
-      var okA = F.setErr($('#f-gate-acc'), accErr(acc));
-      var okP = F.setErr($('#f-gate-pw'), F.rules.pwd(pw));
-      if (!okA || !okP) {
-        $(!okA ? '#in-gate-acc' : '#in-gate-pw').focus();
-        toast('还有 ' + ((!okA) + (!okP)) + ' 项需要处理', 'i-alert');
-        return;
-      }
-      F.busy($('#btnGatePwd'), true, '正在验证…');
-      setTimeout(function () {
-        F.busy($('#btnGatePwd'), false);
-        finishSignIn('pwd', acc);
-      }, state.motion ? 120 : 780);
-    });
-
-    /* 短信 */
-    $('#in-gate-phone').addEventListener('input', function () {
-      if (!/^\D+$/.test(this.value)) F.setErr($('#f-gate-phone'), F.rules.phone(this.value.trim()));
-    });
+    /* 发送验证码：本地模拟 60 秒重发锁；真实后端还会在 60 秒/日配额处回 429 + Retry-After */
     $('#btnGateSend').addEventListener('click', function () {
-      var v = $('#in-gate-phone').value.trim();
-      if (!F.setErr($('#f-gate-phone'), F.rules.phone(v))) { $('#in-gate-phone').focus(); return; }
+      var v = $('#in-gate-email').value.trim();
+      if (!F.setErr($('#f-gate-email'), emailErr(v))) { $('#in-gate-email').focus(); return; }
+      if (this.disabled) return;
       stopCode = F.countdown(this, 60);
-      $('#gateCodeHint').textContent = '演示码已下发，任意 6 位数字可通过；倒计时走共享层 SM_FORM.countdown。';
+      $('#gateCodeHint').textContent = '验证码已发送（设计稿演示：任意 6 位数字可登录，000000 触发拒绝态）。';
       $('#gc1').focus();
-      toast('验证码已下发（演示）· 60 秒后可重发', 'i-phone');
+      toast('验证码已发送 · 60 秒后可重发', 'i-mail');
     });
-    $('#gp-sms').addEventListener('submit', function (e) {
+    $('#in-gate-email').addEventListener('input', function () {
+      if ($('#f-gate-email').classList.contains('is-invalid')) {
+        F.setErr($('#f-gate-email'), emailErr(this.value));
+      }
+    });
+    $('#in-gate-email').addEventListener('blur', function () {
+      if (this.value.trim()) F.setErr($('#f-gate-email'), emailErr(this.value));
+    });
+    $('#in-gate-terms').addEventListener('change', function () {
+      if (this.checked) F.setErr($('#f-gate-terms'), '');
+    });
+
+    $('#gp-email').addEventListener('submit', function (e) {
       e.preventDefault();
-      var okP = F.setErr($('#f-gate-phone'), F.rules.phone($('#in-gate-phone').value.trim()));
+      var email = $('#in-gate-email').value.trim();
+      var okE = F.setErr($('#f-gate-email'), emailErr(email));
       var code = gateOtp.value();
       var okC = F.setErr($('#f-gate-code'), F.rules.code(code));
-      if (!okP || !okC) {
-        $(!okP ? '#in-gate-phone' : '#gc1').focus();
-        toast('手机号或验证码还没填好', 'i-alert');
+      var okT = F.setErr($('#f-gate-terms'), $('#in-gate-terms').checked ? '' : '请先阅读并同意协议');
+      if (!okE || !okC || !okT) {
+        $(!okE ? '#in-gate-email' : !okC ? '#gc1' : '#in-gate-terms').focus();
+        toast('还有 ' + ((!okE) + (!okC) + (!okT)) + ' 项需要处理', 'i-alert');
         return;
       }
-      F.busy($('#btnGateSms'), true, '正在验证…');
+      if (code === '000000') {
+        F.setErr($('#f-gate-code'), '验证码不正确或已过期');
+        $('#gc1').focus();
+        toast('登录失败 · 验证码不正确或已过期', 'i-alert');
+        return;
+      }
+      F.busy($('#btnGateEmail'), true, '正在登录…');
+      var seq = gateSeq;
       setTimeout(function () {
-        F.busy($('#btnGateSms'), false);
+        if (seq !== gateSeq) return;
+        F.busy($('#btnGateEmail'), false);
         if (stopCode) { stopCode(); stopCode = null; }
-        finishSignIn('sms', $('#in-gate-phone').value.trim());
+        finishSignIn('email', email);
       }, state.motion ? 120 : 640);
-    });
-
-    /* 扫码：状态机 + 模拟 */
-    $('#btnQrRefresh').addEventListener('click', function () {
-      startGateQr(); toast('二维码已刷新', 'i-refresh');
-    });
-    $$('#gp-qr [data-gq]').forEach(function (b) {
-      b.addEventListener('click', function () {
-        if (b.dataset.gq === 'expired') { setGateQr('expired'); return; }
-        setGateQr('scanned');
-        setTimeout(function () { finishSignIn('qr', D.user.phone); }, state.motion ? 120 : 1600);
-      });
     });
 
     /* 编辑资料 */
@@ -1737,10 +1974,12 @@
   }
 
   /* ---------------------------- 视图 ---------------------------- */
+  var navBack = false;
   function setView(v) {
     var prev = state.view;
     /* 辅助视图记一笔来处，返回时按栈弹出；四个页签与数字键 1–4 的行为不变 */
-    if (inArr(AUX_VIEWS, v) && v !== prev) navStack.push(prev);
+    if (navBack) navBack = false;
+    else if (inArr(AUX_VIEWS, v) && v !== prev) navStack.push(prev);
     if (inArr(MAIN, v)) navStack = [];
     state.view = v;
     MAIN.concat(AUX_VIEWS).forEach(function (k) {
@@ -1761,6 +2000,7 @@
     closeMenus();
     var prev = navStack.pop();
     while (prev && prev === state.view) prev = navStack.pop();
+    navBack = true;
     setView(prev || 'now');
   }
   function closeMenus() {
@@ -1813,6 +2053,7 @@
   function bind() {
     bindWave();
     bindAccount();
+    bindPlaylistUI();
     $('#btnPlay').addEventListener('click', togglePlay);
     $('#btnNext').addEventListener('click', function () { next(false); });
     $('#btnPrev').addEventListener('click', prev);
@@ -1881,6 +2122,7 @@
       var t = e.target, hit;
 
       /* --- 行内钮优先，命中后必须 return，否则会连带触发整行的播放 --- */
+      if ((hit = t.closest('.row__grip'))) { e.stopPropagation(); return; }
       if ((hit = t.closest('[data-more]'))) { openRowMenu(hit); return; }
       if ((hit = t.closest('[data-dldel]'))) {
         e.stopPropagation();
@@ -1906,6 +2148,7 @@
         return;
       }
       if ((hit = t.closest('[data-row]'))) {
+        if (!rowLayer.isOpen()) return;
         var rid = state.rowId;
         rowLayer.close();
         rowAction(hit.dataset.row, rid);
@@ -1913,11 +2156,12 @@
       }
 
       /* --- 账户菜单 --- */
+      if (t.closest('#acctMenu') && !acctLayer.isOpen()) return;
       if ((hit = t.closest('#acctMenu [data-me]'))) { acctLayer.close(); gotoMe(hit.dataset.me); return; }
       if ((hit = t.closest('#acctMenu [data-act="look"]'))) { acctLayer.close(); openSheet(); return; }
       if ((hit = t.closest('#acctMenu [data-act="signout"]'))) {
         acctLayer.close();
-        confirmDo('退出登录', '退出后本机收藏与下载记录保留，顶栏入口会变回登录。', '确认退出', function () {
+        confirmDo('退出登录', '退出后本机队列、收藏与下载记录保留，账号停止同步，顶栏入口会变回登录。', '确认退出', function () {
           setSignedIn(false, { account: '', method: '', methodLabel: '' });
           toast('已退出登录', 'i-logout');
         });
@@ -1940,6 +2184,16 @@
       if ((hit = t.closest('[data-hot]'))) {
         state.search = hit.dataset.hot;
         $('#inSearch').value = state.search;
+        /* 建议词是按「全部」给的：当前分类接不住就退回全部，别把用户顶在空态上 */
+        var key = TABSET[state.searchTab];
+        if (key && !searchSets(kw())[key].length) {
+          state.searchTab = '全部';
+          $$('#searchTabs [data-stab]').forEach(function (b) {
+            var on = b.dataset.stab === '全部';
+            b.setAttribute('aria-selected', String(on));
+            b.tabIndex = on ? 0 : -1;
+          });
+        }
         runSearch(true);
         $('#inSearch').focus();
         return;
@@ -1977,7 +2231,7 @@
       if ((hit = t.closest('[data-plan]'))) { pickPlan(hit.dataset.plan); return; }
       if ((hit = t.closest('[data-deoff]'))) {
         var dv = devList.filter(function (d) { return d.id === hit.dataset.deoff; })[0];
-        if (dv) confirmDo('下线这台设备', '「' + dv.name + '」将立即退出登录，下次需要重新扫码。', '下线', function () {
+        if (dv) confirmDo('下线这台设备', '「' + dv.name + '」将立即退出登录，下次要重新用邮箱验证码登录。', '下线', function () {
           devList = devList.filter(function (d) { return d.id !== dv.id; });
           updateAccountUI();
           toast('已下线 ' + dv.name, 'i-monitor');
@@ -2051,13 +2305,27 @@
     });
     document.addEventListener('keydown', function (e) {
       var row = e.target.closest && e.target.closest('.queue__row');
-      if (row && (e.key === 'Enter' || e.key === ' ')) { playTrackById(row.dataset.track); e.preventDefault(); }
+      if (row && !e.target.closest('button') && (e.key === 'Enter' || e.key === ' ')) {
+        playTrackById(row.dataset.track); e.preventDefault();
+      }
     });
 
     $('#btnPlayAlbum').addEventListener('click', function () {
-      playTrackById(D.tracks.filter(function (t) { return t.album === 'wan'; })[0].id);
+      var albumTracks = D.tracks.filter(function (t) { return t.album === 'wan'; });
+      playList(albumTracks, albumTracks[0] && albumTracks[0].id, '万妖图录');
+      toast('播放全部 · 万妖图录（' + albumTracks.length + ' 首）', 'i-play');
     });
-    $('#btnClearQueue').addEventListener('click', function () { toast('清空队列需二次确认（设计稿未实现）', 'i-trash'); });
+    /* 队列至少留当前这首：清空后播别的，等于开一个新的随机队列 */
+    $('#btnClearQueue').addEventListener('click', function () {
+      if (state.order.length <= 1) { toast('队列里只剩当前这首', 'i-inbox'); return; }
+      confirmDo('清空播放队列', '保留正在播放的《' + track().title + '》，其余 ' + (state.order.length - 1) + ' 首移出队列。', '清空', function () {
+        var cur = track().id, n = state.order.length - 1;
+        state.order = [idxOfTrack(cur)];
+        state.idx = 0;
+        renderQueue(); markQueueActive();
+        toast('已移出 ' + n + ' 首，队列只留当前曲目', 'i-trash');
+      });
+    });
     $('#btnSortQueue').addEventListener('click', function () {
       state.order.sort(function (a, b) {
         var x = D.tracks[a], y = D.tracks[b], cur = track().id;
@@ -2066,6 +2334,60 @@
       });
       state.idx = state.order.map(function (oi) { return D.tracks[oi].id; }).indexOf(track().id);
       renderQueue(); toast('已按音质排序', 'i-list');
+    });
+    /* 队列拖动排序：整行可拖，落点行两侧只显示插入提示；键盘兜底在拖拽柄上（↑ / ↓ 调位） */
+    var queueDragFrom = -1;
+    $('#queueList').addEventListener('dragstart', function (e) {
+      var row = e.target.closest && e.target.closest('.queue__row');
+      if (!row) return;
+      queueDragFrom = state.order.indexOf(idxOfTrack(row.dataset.track));
+      if (queueDragFrom < 0) return;
+      row.classList.add('is-dragging');
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', row.dataset.track);
+      }
+    });
+    $('#queueList').addEventListener('dragover', function (e) {
+      var row = e.target.closest && e.target.closest('.queue__row');
+      if (!row || queueDragFrom < 0) return;
+      e.preventDefault();
+      $$('.queue__row.is-drop-target').forEach(function (r) { r.classList.remove('is-drop-target'); });
+      row.classList.add('is-drop-target');
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+    });
+    $('#queueList').addEventListener('drop', function (e) {
+      var row = e.target.closest && e.target.closest('.queue__row');
+      if (!row || queueDragFrom < 0) return;
+      e.preventDefault();
+      var from = queueDragFrom, to = state.order.indexOf(idxOfTrack(row.dataset.track));
+      queueDragFrom = -1;
+      if (to >= 0 && reorderQueue(from, to)) {
+        toast('已调整播放顺序 · 第 ' + (to + 1) + ' 位', 'i-list');
+      } else {
+        renderQueue(); markQueueActive();
+      }
+    });
+    $('#queueList').addEventListener('dragend', function () {
+      queueDragFrom = -1;
+      $$('.queue__row.is-dragging, .queue__row.is-drop-target').forEach(function (r) {
+        r.classList.remove('is-dragging', 'is-drop-target');
+      });
+    });
+    $('#queueList').addEventListener('keydown', function (e) {
+      if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+      var grip = e.target.closest && e.target.closest('.row__grip');
+      if (!grip) return;
+      var row = grip.closest('.queue__row');
+      var from = row ? state.order.indexOf(idxOfTrack(row.dataset.track)) : -1;
+      var to = from + (e.key === 'ArrowUp' ? -1 : 1);
+      if (from < 0 || to < 0 || to >= state.order.length) return;
+      e.preventDefault(); e.stopPropagation();
+      if (reorderQueue(from, to)) {
+        toast('已调整播放顺序 · 第 ' + (to + 1) + ' 位', 'i-list');
+        var grips = $$('#queueList .row__grip');
+        if (grips[to]) grips[to].focus();
+      }
     });
 
     /* 音量 */
@@ -2146,7 +2468,7 @@
         if (state.view !== 'now') { setView('now'); return; }
         return;
       }
-      if (e.target.matches('input, textarea')) return;
+      if (e.target.matches && e.target.matches('input, textarea')) return;
       if (e.code === 'Space') { togglePlay(); e.preventDefault(); return; }
       if (e.key === 'ArrowRight' && !e.target.closest('.wave,[role=slider]')) { next(false); e.preventDefault(); return; }
       if (e.key === 'ArrowLeft' && !e.target.closest('.wave,[role=slider]')) { prev(); e.preventDefault(); return; }
@@ -2189,7 +2511,7 @@
     /* 登录态来自共享键：认证页登过就来这里接着用，反之亦然 */
     var ses = readAuth();
     state.signedIn = ses.signedIn === true;
-    state.account = state.signedIn ? (ses.account || D.user.phone) : '';
+    state.account = state.signedIn ? (ses.account || D.user.email) : '';
     state.dl = [
       { id: 't1', pct: 100, at: '昨天 22:16' },
       { id: 't3', pct: 100, at: '3 天前' },

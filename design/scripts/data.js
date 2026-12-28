@@ -263,14 +263,6 @@ window.SM_DATA = (function () {
     { id: 'hi-res', name: '母带', note: 'FLAC 24bit / 192kHz · 仅会员' }
   ];
 
-  /* 第三方登录刻意用首字母块，不放真实品牌 logo（授权与美术一致性） */
-  var providers = [
-    { id: 'wx', mono: '微', name: '微信', hue: 140 },
-    { id: 'qq', mono: 'Q', name: 'QQ', hue: 205 },
-    { id: 'wb', mono: '博', name: '微博', hue: 14 },
-    { id: 'apple', mono: '', name: 'Apple', hue: 260 }
-  ];
-
   var artists = {
     '姜月初': { id: 'a1', fans: '284万', albums: 3, verified: true, hue: 205,
       bio: '古琴采样 + 弦乐编写，主张把山水留在无损里。' },
@@ -305,6 +297,6 @@ window.SM_DATA = (function () {
     albums: albums, tracks: tracks, playlists: playlists,
     user: user, plans: plans, devices: devices, notifications: notifications,
     hotSearches: hotSearches, searchTabs: searchTabs, qualityOptions: qualityOptions,
-    providers: providers, artists: artists, themes: themes, accents: accents
+    artists: artists, themes: themes, accents: accents
   };
 })();

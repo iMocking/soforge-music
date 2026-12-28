@@ -26,6 +26,8 @@ ul, ol { padding: 0; list-style: none; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 a { color: inherit; text-decoration: none; }
 img, svg { display: block; max-width: 100%; }
+/* 精灵图标在弹性行里会被压扁（实测 .cdep 16px 缩到 13.7px、.badge 13px 缩到 8.9px），一律锁定不伸缩 */
+svg:has(use) { flex: none; }
 input[type="range"] { accent-color: var(--accent); }
 
 :focus { outline: none; }
@@ -477,34 +479,36 @@ html[data-theme="linen"] .backdrop { background: rgba(40,34,24,.32); }
 .check.is-error { color: var(--danger-text); }
 .check.is-error input { border-color: var(--danger-line); }
 
+/* ---------- 首字色块（头像 / 艺人字母块） ---------- */
+
+/* 面必须写在使用元素上而不是令牌里，见 tokens.css 的 --tile-ink 注释。
+   字母块要写成 .cell__ico.cell__ico--hue：.cell__ico 在下方给的是半透明底，
+   同特异性又排在后面，单类名选择器会被它盖掉（实测字母块算不出渐变）。 */
+.avatar, .cell__ico.cell__ico--hue {
+  color: var(--tile-ink);
+  font-family: var(--f-display); font-weight: 680;
+  background: linear-gradient(150deg,
+    oklch(0.52 0.13 var(--h, var(--a-h))),
+    oklch(0.4 0.13 calc(var(--h, var(--a-h)) + 42)));
+}
+html[data-theme="linen"] .avatar,
+html[data-theme="linen"] .cell__ico.cell__ico--hue { box-shadow: inset 0 0 0 1px rgba(0,0,0,.10); }
+.cell__ico.cell__ico--hue { font-size: var(--fs-13); }
+
 /* ---------- 头像（首字渐变，无占位照片） ---------- */
 .avatar {
   position: relative; flex: none;
   width: var(--avatar-2); height: var(--avatar-2);
   border-radius: var(--r-full); overflow: hidden;
   display: grid; place-items: center;
-  font-family: var(--f-display); font-weight: 680;
   font-size: calc(var(--avatar-2) * .42); line-height: 1;
-  color: hsl(var(--a-h) var(--a-s) 92%);
-  background: linear-gradient(150deg,
-    hsl(var(--h, var(--a-h)) var(--s, 74%) 46%),
-    hsl(calc(var(--h, var(--a-h)) + 42) var(--s, 74%) 30%));
   box-shadow: inset 0 0 0 1px rgba(255,255,255,.14);
   user-select: none;
 }
-html[data-theme="linen"] .avatar { color: #fffdf7; box-shadow: inset 0 0 0 1px rgba(0,0,0,.08); }
 .avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .avatar--1 { width: var(--avatar-1); height: var(--avatar-1); font-size: calc(var(--avatar-1) * .42); }
 .avatar--3 { width: var(--avatar-3); height: var(--avatar-3); font-size: calc(var(--avatar-3) * .38); }
 .avatar--4 { width: var(--avatar-4); height: var(--avatar-4); font-size: calc(var(--avatar-4) * .36); }
-.avatar--sq { border-radius: var(--r-lg); }
-.avatar--ring { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent-line); }
-.avatar__dot {
-  position: absolute; right: 0; bottom: 0; width: 34%; height: 34%;
-  display: grid; place-items: center;
-  border-radius: var(--r-full); background: var(--ok); color: var(--on-ok);
-}
-.avatar__dot svg { width: 56%; height: 56%; }
 
 /* ---------- 徽标 / 状态标签（区别于 .chip：chip 是技术读数） ---------- */
 .badge {
@@ -709,33 +713,6 @@ html[data-theme="linen"] .avatar { color: #fffdf7; box-shadow: inset 0 0 0 1px r
 .field.is-invalid .otp__cell { border-color: var(--danger-line); }
 .otp--sm .otp__cell { width: 40px; height: 46px; font-size: var(--fs-16); }
 
-/* ---------- 伪二维码 ---------- */
-.qr {
-  position: relative; padding: var(--sp-3);
-  background: #fff; border-radius: var(--r-md);
-  box-shadow: var(--shadow-2);
-}
-.qr__grid { display: grid; gap: 0; width: var(--qr-size, 168px); height: var(--qr-size, 168px); }
-.qr__grid i { background: transparent; }
-.qr__grid i.on { background: #101216; }
-.qr__logo {
-  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
-  width: 26%; height: 26%; border-radius: 22%; padding: 4px;
-  display: grid; place-items: center; background: #fff;
-}
-.qr__logo svg { width: 100%; height: 100%; color: #101216; }
-.qr__veil {
-  position: absolute; inset: 0; display: none; place-items: center; gap: var(--sp-2);
-  flex-direction: column; text-align: center; padding: var(--sp-3);
-  background: rgba(255,255,255,.86); color: #1b1a17;
-  border-radius: var(--r-md); font-size: var(--fs-13); font-weight: 600;
-}
-.qr[data-state="expired"] .qr__veil { display: flex; }
-/* 已扫码：码面退到次要层，确认动作交回状态行与手机，不再叠第二层文字 */
-.qr[data-state="scanned"] .qr__grid { opacity: .24; transition: opacity var(--d-med) var(--ease-out); }
-.qr[data-state="scanned"] .qr__logo { background: var(--ok); }
-.qr__veil svg { width: 22px; height: 22px; }
-
 /* ---------- 数据读数 / 统计 ---------- */
 .stats { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-6); }
 .stat { display: flex; align-items: baseline; gap: 6px; }
@@ -761,19 +738,15 @@ html[data-theme="linen"] .avatar { color: #fffdf7; box-shadow: inset 0 0 0 1px r
 .plan__perks li { display: flex; align-items: flex-start; gap: var(--sp-2); }
 .plan__perks svg { width: 15px; height: 15px; flex: none; margin-top: 3px; color: var(--accent-text); }
 
-/* ---------- 第三方登录 / 首字母块 ---------- */
+/* ---------- 音源标识 / 首字母块 ---------- */
 .prov {
   width: 46px; height: 46px; flex: none; border-radius: var(--r-full);
   display: grid; place-items: center;
   font-family: var(--f-display); font-size: var(--fs-16); font-weight: 700;
-  color: hsl(var(--h, 200) 70% 92%);
-  background: linear-gradient(150deg, hsl(var(--h, 200) 62% 40%), hsl(calc(var(--h, 200) + 30) 62% 26%));
+  color: var(--tile-ink);
+  background: linear-gradient(150deg, oklch(0.52 0.12 var(--h, 200)), oklch(0.4 0.12 calc(var(--h, 200) + 30)));
   border: 1px solid var(--line);
-  transition: transform var(--d-fast) var(--ease-out), box-shadow var(--d-fast) var(--ease-out);
 }
-.prov:hover { transform: translateY(-2px); box-shadow: var(--shadow-2); }
-html[data-theme="linen"] .prov { color: #fffdf7; }
-.prov--apple { background: #1b1a17; color: #fffdf7; font-size: 20px; }
 
 /* ---------- 分隔 / 段落标题（账户页复用） ---------- */
 .divider { display: flex; align-items: center; gap: var(--sp-3); color: var(--text-3); font-size: var(--fs-12); }

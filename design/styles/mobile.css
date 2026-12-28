@@ -158,8 +158,10 @@
 .row__x::before { content: ""; position: absolute; inset: -7px; }
 .row { position: relative; }
 .row__grip { display: flex; flex-direction: column; gap: 3px; width: 14px; flex: none; }
+.row__x.row__grip { width: 30px; align-items: center; justify-content: center; }
 .row__grip i { height: 2px; border-radius: 2px; background: var(--line-strong); }
 .row.is-dragging { background: var(--surface-3); box-shadow: var(--shadow-2); }
+.row.is-drop-target { box-shadow: inset 0 2px 0 var(--accent); }
 
 /* ---------- 收起态迷你条 ---------- */
 .mmini {
@@ -269,9 +271,12 @@
 }
 @keyframes mspin { to { transform: rotate(1turn); } }
 .is-paused .mart__ring { animation-play-state: paused; }
+/* 贴在封面图上的规格条：必须走 --glass-strong（暗场压深、素白提亮），
+   写死深色纱的话浅色主题的芯片就是深字压深底。 */
 .mart__spec {
   position: absolute; z-index: 2; left: 10px; bottom: 10px; display: flex; gap: 5px;
-  padding: 5px; border-radius: var(--r-sm); background: hsl(0 0% 4% / .42); backdrop-filter: blur(8px);
+  padding: 5px; border-radius: var(--r-sm); background: var(--glass-strong);
+  border: 1px solid var(--line); backdrop-filter: blur(18px) saturate(1.3);
 }
 .mart__spec .chip { height: 20px; }
 .mapp[data-photo="off"] .mart__img { border-radius: var(--r-md); transform: scale(.94); }
@@ -304,7 +309,7 @@
 /* 分页点：命中框 44 高（负 margin 抵消，行盒与视觉高度不变），可见药丸画在 ::after，
    不再用伪元素外扩——两枚的命中框若彼此重叠，点当前页的那 3px 会变成死区。 */
 .mpager { display: flex; gap: 0; justify-content: center; align-items: center; flex: none; height: 22px; }
-.mpager__dot { width: 30px; height: 44px; margin: -11px 0; display: grid; place-items: center; }
+.mpager__dot { width: 44px; height: 44px; margin: -11px 0; display: grid; place-items: center; }
 .mpager__dot::after {
   content: ""; width: 6px; height: 6px; border-radius: var(--r-full); background: var(--line-strong);
   transition: width var(--d-base) var(--ease-out), background var(--d-base);
@@ -409,7 +414,7 @@
 /* ==========================================================================
    身份 / 二级页层（我的 · 壳内登录 · 推送栈 · 操作面板 · 搜索 · 详情 · 设置）
    形制来源：.mlook 的底部弹层、.mplayer 的满屏层、base.css 的 .cells / .plan /
-   .stats / .banner / .field / .otp / .qr / .dialog。本段只写布局与间距，
+   .stats / .banner / .field / .otp / .dialog。本段只写布局与间距，
    颜色一律令牌，中性遮罩沿用 base.css .backdrop 的 rgba 先例。
    ========================================================================== */
 
@@ -422,7 +427,6 @@
   position: absolute; z-index: 16; left: 0; right: 0;
   top: var(--status-h, 30px); bottom: 0;
 }
-.mpush > [hidden] { display: none; }
 /* 背景层退出 Tab 序与无障碍树靠 JS 打 inert + aria-hidden；
    下面这条 pointer 兜底是为 inert 不受支持的内核保住点击边界。 */
 .mapp[data-push="on"] .mtabs, .mapp[data-push="on"] .mscreen { pointer-events: none; }
@@ -530,23 +534,14 @@
 .mform { display: flex; flex-direction: column; gap: var(--sp-4); }
 .mform__row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); flex-wrap: wrap; }
 .mlink {
-  display: inline-flex; align-items: center; min-height: 34px;
+  position: relative; display: inline-flex; align-items: center; min-height: 34px;
   font-size: var(--fs-13); color: var(--accent-text);
   border-bottom: 1px solid transparent; transition: border-color var(--d-fast) var(--ease-out);
 }
+/* 视觉行高 34 已够，命中区靠外扩补到 44：同 .row__x 的外扩法 */
+.mlink::before { content: ""; position: absolute; inset: -5px; }
 .mlink:hover { border-color: var(--accent-text); }
 .mnote { font-size: var(--fs-12); color: var(--text-3); line-height: 1.6; }
-.mqr { display: flex; flex-direction: column; align-items: center; gap: var(--sp-3); text-align: center; }
-.mqr__state {
-  display: flex; align-items: center; justify-content: center; gap: 6px;
-  font-family: var(--f-mono); font-size: var(--fs-12); color: var(--text-2);
-}
-.mqr__state svg { width: 15px; height: 15px; }
-.mqr__state[data-state="expired"] { color: var(--warn-text); }
-.mqr__state[data-state="scanned"] { color: var(--ok-text); }
-.mqr__hint { font-size: var(--fs-12); color: var(--text-3); max-width: 30ch; line-height: 1.6; }
-.mprovs { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
-
 /* ---------- 曲目更多操作 / 睡眠定时：底部弹层（沿用 .mlook 形制） ---------- */
 .msheet {
   position: absolute; z-index: 46; left: 0; right: 0; bottom: 0;
@@ -595,13 +590,14 @@
 .msearch__clear::before { content: ""; position: absolute; inset: -3px; }
 .mhot { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 .mhot__item {
-  display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 var(--sp-3);
+  position: relative; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 var(--sp-3);
   border-radius: var(--r-full); font-size: var(--fs-13); color: var(--text-2);
   background: var(--surface-1); border: 1px solid var(--line);
   transition: color var(--d-fast), border-color var(--d-fast), background var(--d-fast);
 }
 .mhot__item:hover { color: var(--text); border-color: var(--line-strong); background: var(--surface-2); }
 .mhot__item svg { width: 14px; height: 14px; color: var(--text-3); }
+.mhot__item::before { content: ""; position: absolute; inset: -4px; }
 .mhot__rank { font-family: var(--f-mono); font-size: var(--fs-11); color: var(--accent-text); }
 .msearch__hits { display: flex; flex-direction: column; gap: 2px; }
 .msearch__more { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; font-size: var(--fs-13); color: var(--accent-text); }
@@ -611,6 +607,9 @@
 .mdet { display: grid; grid-template-columns: 108px minmax(0, 1fr); gap: var(--sp-3); align-items: start; }
 .mdet__art { border-radius: var(--r-md); overflow: hidden; aspect-ratio: 1 / 1; box-shadow: var(--shadow-1); background: var(--surface-2); }
 .mdet__art img { width: 100%; height: 100%; object-fit: cover; }
+/* 没有封面的聚合列表用一个图标占位，避免设计稿里出现空图框 */
+.mdet__art--ico { display: grid; place-items: center; background: var(--surface-2); border: 1px solid var(--line); box-shadow: none; color: var(--text-3); }
+.mdet__art--ico svg { width: 34px; height: 34px; }
 .mdet__body { min-width: 0; }
 .mdet__t { font-family: var(--f-display); font-size: var(--fs-20); font-weight: 700; letter-spacing: -.02em; line-height: 1.25; }
 .mdet__o { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: var(--fs-12); color: var(--text-3); margin-top: 4px; }
@@ -630,13 +629,19 @@
 /* 单元格第三槽：.cell 只定义三列栅格，读数和箭头必须同排，多出的子项会掉到下一行 */
 .cell__end { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-2); }
 .mskel__col { display: flex; flex-direction: column; gap: var(--sp-2); }
-/* 相邻两枚行内按钮的外扩会重叠 6px，后绘的那枚会吃掉前一枚的命中区：让边界相接即可 */
-.row__x + .row__x::before { left: -1px; }
+/* 相邻两枚行内按钮各要 44 命中盒：30 + 7 外扩 = 44，两盒之间的净距得留够，
+   所以把 .row__side 的间隙从 8 提到 16（--sp-4），边界正好相接、互不吞掉。 */
+.row__side { gap: var(--sp-4); }
 /* 设置里的窄下拉：塞进第三列，高度仍守 44 档 */
 .mcell__pick .select { width: 132px; height: 44px; padding-right: 34px; font-size: var(--fs-13); }
 /* 开关组借 .cells 的描边成组，每行独立命中 */
 .cells .switch { padding: var(--sp-3) var(--sp-4); }
 .cells .switch + .switch { border-top: 1px solid var(--line); }
+/* 图标槽换成缩略封面：圆角跟着 30px 盒子走，图片裁切填满 */
+.cell__ico--art { overflow: hidden; background: var(--surface-3); }
+.cell__ico--art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+/* 关于页的标识借用 .prov 的圆形渐变，只补图标尺寸 */
+.mabout__mark .prov svg { width: 22px; height: 22px; }
 /* 通知与设备的语气图标：只借状态令牌上色，不新造颜色 */
 .cell__ico.is-accent { color: var(--accent-text); background: var(--accent-wash); }
 .cell__ico.is-ok { color: var(--ok-text); background: var(--ok-wash); }
@@ -644,6 +649,16 @@
 .cell__ico.is-danger { color: var(--danger-text); background: var(--danger-wash); }
 /* 二级页里的标签条：左右留白跟着 .mnav__body 走 */
 .mnav__body > .tabs { margin: 0 calc(-1 * var(--sp-4)); padding: 0 var(--sp-4); }
+/* 跳到主内容的键盘跳板：auth.css 里同样把 .skip-link 补到 44，这里跟齐 */
+.skip-link { min-height: 44px; display: inline-flex; align-items: center; }
+/* 视觉小、命中要够：chip 标签与 .icon-btn--sm 用外扩法补到 44×44
+   （先例见本文件 .mvolume .icon-btn--sm 与 .mlink），不改动可见盒子。
+   .chip--dot 已占用 ::before，所以这里用 ::after；左右各 3px 正好等于
+   .mdet__tags 的 6px 间隙，相邻命中区只相接不互吞。 */
+.mnav .chip[data-act] { position: relative; }
+.mnav .chip[data-act]::after { content: ""; position: absolute; inset: -11px -3px; }
+.mnav .icon-btn--sm { position: relative; }
+.mnav .icon-btn--sm::before { content: ""; position: absolute; inset: -5px; }
 
 /* ---------- 断点 ---------- */
 /* 真机 / 窄窗口：机身铺满，说明栏落到应用下方 */
@@ -663,7 +678,7 @@
   .mtransport { gap: var(--sp-2); }
   .mtransport .skip-btn { width: 46px; height: 46px; }
   .mly-head .seg { max-width: none; }
-  .mgrid, .mgrid { grid-template-columns: 1fr; }
+  .mgrid { grid-template-columns: 1fr; }
   .mhero { grid-template-columns: 88px minmax(0, 1fr); }
   .mpcard, .mpcard__art { width: 104px; }
   .mpcard__art { height: 104px; }
@@ -676,7 +691,6 @@
   .mme__head { gap: var(--sp-2); }
   .mme__head .avatar--4 { width: 66px; height: 66px; font-size: 24px; }
   .mme__stats { gap: var(--sp-2) var(--sp-4); }
-  .mqr .qr__grid { --qr-size: 148px; }
 }
 /* 短窗口（笔电横屏 / 折叠屏外屏）优先保住控件，压缩封面 */
 @media (max-height: 720px) {

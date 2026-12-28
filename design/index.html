@@ -237,14 +237,27 @@
 
           <section class="sect">
             <div class="sect__head">
-              <h3>最近播放</h3><a href="#" class="more">全部 ›</a>
+              <h3>最近播放</h3><a href="#sectCatalog" class="more">全部 ›</a>
             </div>
             <div class="cards" id="recentCards"></div>
           </section>
 
-          <section class="sect">
+          <section class="sect" id="sectCatalog">
+            <div class="sect__head">
+              <h3>全部曲目</h3><span class="chip" id="catalogCount">8 首</span>
+            </div>
+            <div id="catalogList"></div>
+          </section>
+
+          <section class="sect" id="sectPlaylists">
             <div class="sect__head">
               <h3>我的歌单</h3><a href="#" class="more">新建 ›</a>
+            </div>
+            <!-- 歌单同步状态：仅登录后显示；设计稿登录态下演示为已同步，其余相位见 README -->
+            <div class="pl-sync" id="plSync" role="status" aria-live="polite" data-phase="synced" hidden>
+              <span class="pl-sync-dot" aria-hidden="true"></span>
+              <span class="pl-sync-label" id="plSyncLabel">歌单已同步</span>
+              <button class="pl-sync-retry" id="btnPlSyncRetry" type="button" hidden>重试</button>
             </div>
             <div class="cards" id="plCards"></div>
           </section>
@@ -526,6 +539,8 @@
     <svg aria-hidden="true"><use href="#i-queue"/></svg><span>加入播放队列</span></button>
   <button class="menu__item" type="button" role="menuitem" data-row="next">
     <svg aria-hidden="true"><use href="#i-next"/></svg><span>下一首播</span></button>
+  <button class="menu__item" type="button" role="menuitem" data-row="addpl">
+    <svg aria-hidden="true"><use href="#i-list"/></svg><span>添加到歌单</span></button>
   <button class="menu__item" type="button" role="menuitem" data-row="like">
     <svg aria-hidden="true"><use href="#i-heart"/></svg><span id="rowLikeText">收藏</span></button>
   <button class="menu__item" type="button" role="menuitem" data-row="download">
@@ -539,61 +554,92 @@
     <svg aria-hidden="true"><use href="#i-flag"/></svg><span>举报该曲目</span></button>
 </div>
 
-<!-- ===================== 登录门禁：三种最小形态，完整流程在 auth.html ===================== -->
+<!-- ===================== 添加到歌单（设计稿只写入内存名册，不接服务端） ===================== -->
+<div class="dialog pl-dlg" id="dlgAddPl" role="dialog" aria-modal="true"
+     aria-labelledby="addPlTitle" aria-describedby="addPlSub">
+  <button class="icon-btn icon-btn--sm dialog__close" type="button" data-close aria-label="关闭">
+    <svg aria-hidden="true"><use href="#i-close"/></svg>
+  </button>
+  <h2 class="dialog__title" id="addPlTitle">添加到歌单</h2>
+  <p class="dialog__body" id="addPlSub">选择一张自建歌单加入《<span id="addPlTrack">—</span>》；已在其中的曲目不会重复添加。</p>
+  <div class="pl-pick" id="addPlList" role="group" aria-label="自建歌单"></div>
+  <form class="pl-new" id="formAddPl" novalidate>
+    <div class="field" id="f-addpl-name">
+      <label class="field__label" for="in-addpl-name">新建歌单并加入</label>
+      <div class="pl-new__row">
+        <input class="field__input" id="in-addpl-name" type="text" maxlength="40" autocomplete="off"
+               placeholder="歌单名称" aria-describedby="e-addpl-name">
+        <button class="btn btn--primary btn--sm" id="btnAddPlNew" type="submit">新建并加入</button>
+      </div>
+      <p class="field__err" id="e-addpl-name"><svg aria-hidden="true"><use href="#i-alert"/></svg><span></span></p>
+    </div>
+  </form>
+  <div class="dialog__foot">
+    <button class="btn btn--quiet" type="button" data-close data-autofocus>完成</button>
+  </div>
+</div>
+
+<!-- ===================== 管理自建歌单（改名 / 调序 / 移除 / 清空 / 删除；设计稿只改内存名册） ===================== -->
+<div class="dialog pl-dlg pl-dlg--manage" id="dlgPlManage" role="dialog" aria-modal="true"
+     aria-labelledby="plmTitle" aria-describedby="plmSummary">
+  <button class="icon-btn icon-btn--sm dialog__close" type="button" data-close aria-label="关闭">
+    <svg aria-hidden="true"><use href="#i-close"/></svg>
+  </button>
+  <h2 class="dialog__title" id="plmTitle">—</h2>
+  <p class="dialog__body" id="plmSummary">—</p>
+  <div id="plmMain">
+    <form class="pl-rename" id="formPlRename" novalidate>
+      <div class="field" id="f-plm-name">
+        <label class="field__label" for="in-plm-name">歌单名称</label>
+        <div class="pl-new__row">
+          <input class="field__input" id="in-plm-name" type="text" maxlength="40" autocomplete="off"
+                 aria-describedby="e-plm-name">
+          <button class="btn btn--primary btn--sm" id="btnPlRename" type="submit">保存</button>
+        </div>
+        <p class="field__err" id="e-plm-name"><svg aria-hidden="true"><use href="#i-alert"/></svg><span></span></p>
+      </div>
+    </form>
+    <div class="plm-acts">
+      <button class="btn btn--primary btn--sm" id="btnPlPlay" type="button">
+        <svg aria-hidden="true"><use href="#i-play"/></svg><span>播放全部</span></button>
+      <button class="btn btn--quiet btn--sm" id="btnPlClear" type="button">清空曲目</button>
+      <button class="btn btn--danger-quiet btn--sm" id="btnPlDelete" type="button">删除歌单</button>
+    </div>
+    <div class="pl-tracks" id="plmTracks" role="list" aria-label="歌单曲目"></div>
+  </div>
+  <div id="plmConfirm" hidden>
+    <div class="dialog__foot">
+      <button class="btn btn--quiet" type="button" id="btnPlmCancel" data-autofocus>取消</button>
+      <button class="btn btn--danger" type="button" id="btnPlmOk">确认</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== 登录门禁：邮箱验证码最小形态，完整登录页在 auth.html ===================== -->
 <div class="dialog gate" id="dlgLogin" role="dialog" aria-modal="true"
      aria-labelledby="gateTitle" aria-describedby="gateSub">
   <button class="icon-btn icon-btn--sm dialog__close" type="button" data-close aria-label="关闭">
     <svg aria-hidden="true"><use href="#i-close"/></svg>
   </button>
   <h2 class="dialog__title" id="gateTitle">登录后继续</h2>
-  <p class="dialog__body" id="gateSub">登录用于同步收藏、下载与跨设备续播。演示环境不接服务端，账号只需通过格式校验。</p>
+  <p class="dialog__body" id="gateSub">用邮箱验证码登录，登录后会同步收藏、歌单与播放队列；首次登录自动创建账号。</p>
 
-  <div class="tabs gate__tabs" id="gateTabs" role="tablist" aria-label="登录方式">
-    <button class="tabs__btn" type="button" role="tab" id="gt-pwd" data-gate="pwd"
-            aria-selected="true" aria-controls="gp-pwd">密码</button>
-    <button class="tabs__btn" type="button" role="tab" id="gt-sms" data-gate="sms"
-            aria-selected="false" aria-controls="gp-sms" tabindex="-1">短信</button>
-    <button class="tabs__btn" type="button" role="tab" id="gt-qr" data-gate="qr"
-            aria-selected="false" aria-controls="gp-qr" tabindex="-1">扫码</button>
-  </div>
-
-  <form class="gpane" id="gp-pwd" data-gpane="pwd" role="tabpanel" aria-labelledby="gt-pwd">
-    <div class="field" id="f-gate-acc">
-      <label class="field__label" for="in-gate-acc">账号</label>
-      <div class="field-wrap field-wrap--ico">
-        <svg class="field__ico" aria-hidden="true"><use href="#i-mail"/></svg>
-        <input class="field__input" id="in-gate-acc" type="text" autocomplete="username" data-autofocus
-               placeholder="手机号 / 邮箱 / SF-2077-4416" aria-describedby="e-gate-acc">
-      </div>
-      <p class="field__err" id="e-gate-acc"><svg aria-hidden="true"><use href="#i-alert"/></svg><span></span></p>
-    </div>
-    <div class="field" id="f-gate-pw">
-      <label class="field__label" for="in-gate-pw">密码</label>
-      <div class="field-wrap field-wrap--ico">
-        <svg class="field__ico" aria-hidden="true"><use href="#i-lock"/></svg>
-        <input class="field__input" id="in-gate-pw" type="password" autocomplete="current-password"
-               placeholder="至少 8 个字符" aria-describedby="e-gate-pw">
-      </div>
-      <p class="field__err" id="e-gate-pw"><svg aria-hidden="true"><use href="#i-alert"/></svg><span></span></p>
-    </div>
-    <button class="btn btn--primary btn--block" type="submit" id="btnGatePwd">登录</button>
-  </form>
-
-  <form class="gpane" id="gp-sms" data-gpane="sms" role="tabpanel" aria-labelledby="gt-sms" hidden>
-    <div class="field" id="f-gate-phone">
+  <form id="gp-email">
+    <div class="field" id="f-gate-email">
       <div class="field__row">
-        <label class="field__label" for="in-gate-phone">手机号</label>
+        <label class="field__label" for="in-gate-email">邮箱</label>
         <button class="btn btn--quiet btn--sm" type="button" id="btnGateSend">获取验证码</button>
       </div>
       <div class="field-wrap field-wrap--ico">
-        <svg class="field__ico" aria-hidden="true"><use href="#i-phone"/></svg>
-        <input class="field__input" id="in-gate-phone" type="tel" inputmode="numeric" maxlength="11"
-               autocomplete="tel" placeholder="11 位中国大陆手机号" aria-describedby="e-gate-phone">
+        <svg class="field__ico" aria-hidden="true"><use href="#i-mail"/></svg>
+        <input class="field__input" id="in-gate-email" type="email" inputmode="email" autocomplete="email"
+               data-autofocus placeholder="you@soforge.dev" aria-describedby="h-gate-email e-gate-email">
       </div>
-      <p class="field__err" id="e-gate-phone"><svg aria-hidden="true"><use href="#i-alert"/></svg><span></span></p>
+      <p class="field__err" id="e-gate-email"><svg aria-hidden="true"><use href="#i-alert"/></svg><span></span></p>
+      <p class="field__hint" id="h-gate-email">验证码发送后 60 秒内不可重发，5 分钟内有效。</p>
     </div>
     <div class="field" id="f-gate-code">
-      <label class="field__label" for="gc1">短信验证码</label>
+      <label class="field__label" for="gc1">验证码</label>
       <div class="otp otp--sm" id="otpGate">
         <input class="otp__cell" id="gc1" inputmode="numeric" maxlength="1" placeholder="·" aria-label="验证码第 1 位">
         <input class="otp__cell" inputmode="numeric" maxlength="1" placeholder="·" aria-label="验证码第 2 位">
@@ -602,35 +648,21 @@
         <input class="otp__cell" inputmode="numeric" maxlength="1" placeholder="·" aria-label="验证码第 5 位">
         <input class="otp__cell" inputmode="numeric" maxlength="1" placeholder="·" aria-label="验证码第 6 位">
       </div>
-      <p class="field__hint" id="gateCodeHint">设计稿不真的下发短信，任意 6 位数字即可通过。</p>
+      <p class="field__hint" id="gateCodeHint">验证码为 6 位数字；设计稿任意 6 位数字可登录，000000 触发拒绝态。</p>
       <p class="field__err" id="e-gate-code"><svg aria-hidden="true"><use href="#i-alert"/></svg><span></span></p>
     </div>
-    <button class="btn btn--primary btn--block" type="submit" id="btnGateSms">登录</button>
+    <div class="field" id="f-gate-terms">
+      <label class="check check--hit">
+        <input type="checkbox" id="in-gate-terms">
+        <span>我已阅读并同意<a class="link" href="#">《服务条款》</a>与<a class="link" href="#">《隐私政策》</a>，同意同步播放队列、收藏与歌单。</span>
+      </label>
+      <p class="field__err" id="e-gate-terms"><svg aria-hidden="true"><use href="#i-alert"/></svg><span></span></p>
+    </div>
+    <button class="btn btn--primary btn--block" type="submit" id="btnGateEmail">登录并同步队列</button>
   </form>
 
-  <div class="gpane" id="gp-qr" data-gpane="qr" role="tabpanel" aria-labelledby="gt-qr" hidden>
-    <div class="gate__qr">
-      <span class="qr" id="qrGate" data-seed="soforge-gate" data-state="live">
-        <span class="qr__grid"></span>
-        <span class="qr__logo"><svg aria-hidden="true"><use href="#i-waveform"/></svg></span>
-        <span class="qr__veil"><svg aria-hidden="true"><use href="#i-alert"/></svg><span>二维码已过期</span></span>
-      </span>
-      <div class="gate__qrside">
-        <p class="gate__state" id="qrGateState" data-state="live">
-          <svg aria-hidden="true"><use href="#i-scan"/></svg>等待扫码</p>
-        <p class="field__hint">用手机端「扫码登录」对准此码。占位码形制不可被真实扫描。</p>
-        <div class="gate__qrctl">
-          <button class="btn btn--quiet btn--sm" type="button" id="btnQrRefresh">
-            <svg aria-hidden="true"><use href="#i-refresh"/></svg><span>刷新</span></button>
-          <button class="btn btn--quiet btn--sm" type="button" data-gq="scanned">模拟扫码</button>
-          <button class="btn btn--quiet btn--sm" type="button" data-gq="expired">模拟过期</button>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <p class="gate__foot">需要注册、找回或其他完整流程？
-    <a class="gate__link" href="auth.html">前往登录 / 注册 / 找回密码</a></p>
+  <p class="gate__foot">想逐条查看校验、倒计时与拒绝态？
+    <a class="gate__link" href="auth.html">前往完整登录页</a></p>
 </div>
 
 <!-- ===================== 编辑资料（只改内存态） ===================== -->
@@ -643,7 +675,7 @@
   <form id="formProfile">
     <div class="field" id="f-pf-name">
       <label class="field__label" for="in-pf-name">昵称</label>
-      <input class="field__input" id="in-pf-name" type="text" maxlength="20" aria-describedby="e-pf-name">
+      <input class="field__input" id="in-pf-name" type="text" maxlength="20" data-autofocus aria-describedby="e-pf-name">
       <p class="field__err" id="e-pf-name"><svg aria-hidden="true"><use href="#i-alert"/></svg><span></span></p>
     </div>
     <div class="field" id="f-pf-city">
@@ -672,7 +704,7 @@
   <h2 class="dialog__title" id="cfTitle">确认操作</h2>
   <p class="dialog__body" id="cfBody">—</p>
   <div class="dialog__foot">
-    <button class="btn btn--quiet" type="button" data-close>取消</button>
+    <button class="btn btn--quiet" type="button" data-close data-autofocus>取消</button>
     <button class="btn btn--danger" type="button" id="btnConfirmOk">确认</button>
   </div>
 </div>

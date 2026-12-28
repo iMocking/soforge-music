@@ -420,7 +420,7 @@
           <svg aria-hidden="true"><use href="#i-close"/></svg>
         </button>
         <h2 class="dialog__title" id="mOutTitle">退出登录？</h2>
-        <p class="dialog__body" id="mOutBody">本机的队列、收藏与外观偏好会留在原处，云端的播放记录与下载清单需要同步，退出后不再更新。</p>
+        <p class="dialog__body" id="mOutBody">本机的队列、收藏与外观偏好会留在原处；云端队列、收藏与歌单停止同步，下次用邮箱验证码登录后再继续。</p>
         <div class="dialog__foot">
           <button class="btn btn--quiet" type="button" data-close>再想想</button>
           <button class="btn btn--danger" type="button" id="mOutYes" data-autofocus>退出登录</button>
@@ -465,6 +465,7 @@
         <button data-auth="in">置为已登录</button>
         <button data-auth="out">置为未登录</button>
       </div>
+      <p class="mside__d" id="mSideAuth">未登录 · 登录态键 soforge-music-auth-v1</p>
     </div>
 
     <div class="mside__grp">
@@ -492,7 +493,7 @@
       登录态另存 <span class="mono">soforge-music-auth-v1</span>，与外观轴 <span class="mono">soforge-music-design-v1</span> 互不覆盖。</p>
     <div class="mside__links">
       <a class="btn btn--ghost" href="index.html"><svg aria-hidden="true"><use href="#i-chevron-left"/></svg><span>桌面版原型</span></a>
-      <a class="btn btn--ghost" href="auth.html"><svg aria-hidden="true"><use href="#i-user-plus"/></svg><span>整页登录 / 注册</span></a>
+      <a class="btn btn--ghost" href="auth.html"><svg aria-hidden="true"><use href="#i-user-plus"/></svg><span>整页登录</span></a>
       <a class="btn btn--ghost" href="showcase.html"><svg aria-hidden="true"><use href="#i-sparkle"/></svg><span>规范总览板</span></a>
       <a class="btn btn--ghost" href="README.md"><svg aria-hidden="true"><use href="#i-list"/></svg><span>设计说明</span></a>
     </div>

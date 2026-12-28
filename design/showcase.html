@@ -379,22 +379,43 @@
       <div class="panel">
         <p class="panel__t">已含（可交互）</p>
         <p class="panel__note" style="margin:0">
-          正在播放、全屏歌词、播放队列、音乐库四个视图；播放/暂停、上下曲、seek、音量与静音、
+          正在播放、全屏歌词、播放队列、音乐库、搜索、艺人/专辑详情、个人中心七个视图；播放/暂停、上下曲、seek、音量与静音、
           随机、三种循环、收藏、写真开关、歌词开关、按音质排序、主题与强调色、虚化强度、
           动效与密度、歌词模式、音浪形态（竖条 / 波浪线）、键盘快捷键、状态持久化（localStorage）。
-          另有同套令牌下发的手机端机身：发现 / 乐库 / 队列三页、可拖拽播放面板、封面 ⇄ 歌词竖排、
-          外观弹层、触摸手势与同一批轴。
+          身份认证走独立的 <span style="font-family:var(--f-mono)">auth.html</span> 整页 + 播放器内的邮箱验证码弹窗，
+          个人中心含资料 / 会员 / 收藏 / 歌单 / 下载 / 安全 / 设备七格（含空态与骨架屏）。
+          另有同套令牌下发的手机端机身：发现 / 乐库 / 队列 / 我的四页、可拖拽播放面板、封面 ⇄ 歌词竖排、
+          外观弹层、触摸手势、登录与账号二级页（搜索、歌单、专辑、收藏、最近、我的歌单、通知、下载、设备、安全、外观、会员、关于）与同一批轴。
         </p>
       </div>
       <div class="panel">
         <p class="panel__t">未含（下一步）</p>
         <p class="panel__note" style="margin:0">
-          搜索与筛选结果页、歌手/专辑详情页、歌词编辑器、均衡器与音效面板、
-          播放列表管理（新建/重命名/拖拽排序）、下载与存储管理、登录与会员、
-          真实 WebAudio 输出（当前为 rAF 时钟模拟）、桌面端多窗口与系统媒体控制集成；
-          手机端的搜索页与睡眠定时计时（只出提示）、真机滚动手感（<span style="font-family:var(--f-mono)">scroll-snap</span> / 惯性回弹）也未接。
+          歌词编辑器、均衡器与音效面板、真实支付与订单流（会员页只到方案与权益，演示环境不接支付）、
+          桌面端多窗口与系统媒体控制集成（<span style="font-family:var(--f-mono)">Media Session</span>）、
+          真实 WebAudio 输出（当前为 rAF 时钟模拟）；
+          手机端的睡眠定时（只弹「未接计时器」的提示 toast）、
+          通知的推送通道与跨端已读同步（通知中心只做本机的全部已读）、
+          真机滚动手感（<span style="font-family:var(--f-mono)">scroll-snap</span> / 惯性回弹）也未接。
         </p>
       </div>
+    </div>
+  </section>
+
+  <!-- 10 首字色块 -->
+  <section class="sec">
+    <p class="sec__no">10 / TILE</p>
+    <h2 class="sec__h">首字色块与色相令牌</h2>
+    <p class="sec__d">
+      没有肖像权可用的艺人图时，账号、艺人与音源都用一枚首字色块顶替。色块的面写在使用元素上而非令牌里：
+      <span style="font-family:var(--f-mono)">var()</span> 在声明元素的计算值里就被替换，
+      <span style="font-family:var(--f-mono)">:root</span> 上的令牌看不见各块自带的
+      <span style="font-family:var(--f-mono)">--h</span>，一旦提权成令牌，色相会全塌成强调色。
+    </p>
+    <div class="rule-list">
+      <div class="rule"><span class="yes">✓</span><span>面用 <b>oklch 定明度</b>：明度锁 0.52 → 0.40，色相取 <b>--h</b>（缺省回落强调色相），彩度 0.13；近白字色在任何色相上都 ≥4.5:1，60 档色相轮实测最低 4.78:1。</span></div>
+      <div class="rule"><span class="no">✗</span><span>不用恒定明度的 HSL 铺色相轮——黄色区（h≈60）会把白字压到 4.5:1 以下。</span></div>
+      <div class="rule"><span class="no">✗</span><span>不把这套面提成 <span style="font-family:var(--f-mono)">--tile-face</span> 令牌；同理，字色写成原始值 <span style="font-family:var(--f-mono)">--tile-ink</span> 而不随主题翻面。</span></div>
     </div>
   </section>
 
@@ -502,6 +523,9 @@
   }
 
   /* 令牌对比度实测 */
+  /* 只吃 rgb() 形制的计算值：Chrome 会保留作者书写空间，oklch() 令牌算出来还是 oklch()，
+     取前三位数会把 L/C/H 当 RGB，得出一条看着正常的假读数。表里这五个令牌都是 hex/hsl，
+     要加 oklch 令牌进这张表，先把这里换成 oklch 解码。 */
   function rgbOf(str) {
     var m = String(str).match(/[\d.]+/g);
     return m ? [ +m[0], +m[1], +m[2] ] : [0, 0, 0];
@@ -530,7 +554,7 @@
     var rows = [
       ['--text',       '标题 / 歌词当前行', 4.5],
       ['--text-2',     '正文 / 控件文本', 4.5],
-      ['--text-3',     '次要读数（非关键信息）', 3],
+      ['--text-3',     '次要读数 / 列表序号', 4.5],
       ['--accent-text','强调文本 / 当前行标题', 4.5],
       ['--on-accent',  '按钮前景 vs 强调底', 4.5]
     ];
