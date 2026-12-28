@@ -1,0 +1,604 @@
+/* ==========================================================================
+   SOFORGE MUSIC · Player — 正在播放 / 歌词 / 波形 / 控制条
+   ========================================================================== */
+
+.view { position: relative; min-height: 0; overflow: hidden; }
+.view[hidden] { display: none; }
+.view__scroll { height: 100%; overflow-y: auto; overflow-x: hidden; }
+#main { min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+#main > .view { flex: 1 1 auto; min-height: 0; }
+.dock { min-height: 0; }
+
+/* ---------- 正在播放 ---------- */
+.np {
+  height: 100%;
+  display: grid;
+  grid-template-columns: minmax(300px, 42%) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: clamp(24px, 4vw, 72px);
+  align-items: center;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  padding: var(--sp-4) clamp(24px, 4.5vw, 80px) var(--sp-6);
+}
+
+/* 唱片 + 光环：拍点脉冲（scale + 光环提亮）来自 --lvl-beat，作用在 .disc-halo 上；
+   旋转作用在内层 .disc__spin 上（WAAPI，见 hooks/useDiscSpin.ts）。
+   两层是不同元素 → transform 互不覆盖，接了 WAAPI 之后唱片照旧随拍点呼吸。 */
+.disc-wrap { display: grid; place-items: center; position: relative; }
+.disc-halo {
+  position: relative;
+  width: min(38vw, 400px, 44vh); aspect-ratio: 1;
+  border-radius: 50%;
+  display: grid; place-items: center;
+  transform: scale(calc(1 + var(--lvl-beat) * .014));
+}
+.disc-halo::before {           /* 光环本体 */
+  content: ""; position: absolute; inset: -10px; border-radius: 50%;
+  border: var(--halo-w) solid var(--halo-color);
+  box-shadow: var(--halo-glow);
+  opacity: calc(.84 + var(--lvl-beat) * .16);
+}
+.disc-halo::after {            /* 旋转流光 */
+  content: ""; position: absolute; inset: -14px; border-radius: 50%;
+  background: conic-gradient(from 0deg,
+    transparent 0deg,
+    hsl(var(--a-h) var(--a-s) 78% / .55) 24deg,
+    transparent 68deg,
+    transparent 190deg,
+    hsl(var(--b-h) var(--b-s) 72% / .38) 214deg,
+    transparent 260deg);
+  -webkit-mask: radial-gradient(circle, transparent 0 calc(50% - 8px), #000 calc(50% - 8px));
+          mask: radial-gradient(circle, transparent 0 calc(50% - 8px), #000 calc(50% - 8px));
+  animation: spin var(--d-sheen) linear infinite;
+  opacity: .85;
+}
+/* 外壳：圆形裁剪 / 底色 / 阴影都留在这一层，**它自己不做任何动画**——
+   带旋转 + overflow:hidden + border-radius 的元素很难被提成纯合成层，
+   裁剪与旋转分家后 Chrome 才愿意把内层交给合成器。 */
+.disc {
+  position: relative; width: 100%; height: 100%; border-radius: 50%;
+  overflow: hidden; background: var(--disc-face);
+  box-shadow: var(--shadow-3), inset 0 0 0 1px rgba(255,255,255,.08);
+}
+/* 旋转层：装「封面 + 纹路 + 中心厂牌标贴」这一张纹理，自身没有圆角裁剪、没有边框阴影、
+   CSS 里不写 transform（WAAPI 用默认 composite: replace 独占这个属性），
+   will-change 把它锁成合成层 → rotate 每帧只是纹理变换，不回主线程重绘。
+   animation 是无 JS / 无 WAAPI 时的兜底；JS 接管后写 data-spin="waapi" 关掉它，两套不叠加。 */
+.disc__spin {
+  position: absolute; inset: 0; isolation: isolate;
+  will-change: transform;
+  animation: spin var(--d-spin) linear infinite;
+}
+/* JS 写在旋转层上的接管标记：waapi = WAAPI 正在转，off = JS 判定该定格。
+   两种取值都把上面的兜底动画按住，transform 永远只有一个驱动方。 */
+.disc__spin[data-spin="waapi"],
+.disc__spin[data-spin="off"] { animation: none; }
+.disc__spin[data-spin="off"] { will-change: auto; }
+.disc img { width: 100%; height: 100%; object-fit: cover; }
+/* 封面降级占位落在盘面上（远端没给 artwork，或 artwork 所在节点连不上）：
+   与 .disc img 占同一个盒、同样排在纹路之前，所以绘制序仍是 [封面, .disc__grooves, .disc__label]。
+   只压一档亮度——黑胶中心本该是深色，原色相渐变会把它画成一张 CD。
+   opacity 是静态属性：不给旋转层添 animation / filter / transform，合成层前提照旧成立。 */
+.disc__spin > .cover__ph { opacity: .72; }
+.disc__grooves {              /* 黑胶纹路：跟着旋转层一起转（同心圆，视觉等价） */
+  position: absolute; inset: 0; border-radius: 50%; pointer-events: none;
+  background: repeating-radial-gradient(circle at 50% 50%,
+    rgba(255,255,255,.045) 0 1px, transparent 1px 5px);
+  mix-blend-mode: overlay; opacity: .8;
+}
+/* 中心厂牌标贴：顶栏品牌标志的唱片版（同一支渐变 accent → accent-2 + 同一枚 `#i-waveform`）。
+   由原 `.disc__spindle` 轴标演进而来，是同一个语义元素（盘面中心那点装饰），只是换成了
+   认得出的厂牌贴 —— 不再另加一套中心装饰，避免两层同心圆叠在一起。
+   ① 它在 .disc__spin **内部**，随唱片一起转：波形符号是非对称图形，转起来才看得出在转。
+   ② 尺寸按容器比例走（不用顶栏那种 19px 死值）：直径 = .disc 的 24%，
+      left/top = (100% − 24%) / 2 = 38%；图标 / 容器 56% 与 .brand__mark svg（19 / 34）同值。
+   ③ 绘制全静态：无 animation、无 filter、每帧不变的渐变与 box-shadow，
+      只是被父层 rotate 带着走的一块纹理 → 旋转层仍是干净的合成层，不回主线程。
+   ④ DOM 序排在 .disc__grooves 之后（同为绝对定位、z-index auto）→ 纹路的 overlay
+      混色只作用于它下方的封面，不会把标贴洗白，因此无需额外 z-index 或滤镜。 */
+.disc__label {
+  position: absolute; left: 38%; top: 38%; width: 24%; height: 24%;
+  border-radius: 50%; display: grid; place-items: center;
+  background: linear-gradient(150deg, var(--disc-label), var(--accent-2));
+  color: var(--on-accent);
+  /* 纸边：外圈深色把标贴从盘面分出边界，内圈细亮线模拟厂牌印刷边，再加品牌光晕。
+     全是静态 box-shadow（同 .brand__mark 的 token 口径），不产生每帧重绘。 */
+  box-shadow:
+    inset 0 0 0 1.5px rgba(255,255,255,.22),
+    0 0 0 3px rgba(0,0,0,.26),
+    var(--accent-glow);
+}
+.disc__label svg { width: 56%; height: 56%; }
+@keyframes spin { to { transform: rotate(360deg); } }
+/* 降级态（CSS 动画）的暂停语义保留；WAAPI 态由 useDiscSpin 的 pause()/play() 接棒 */
+.is-paused .disc__spin, .is-paused .disc-halo::after { animation-play-state: paused; }
+
+.disc-shadow {
+  position: absolute; left: 50%; bottom: -6%; width: 76%; height: 12%;
+  transform: translateX(-50%); border-radius: 50%;
+  background: radial-gradient(ellipse, rgba(0,0,0,.55), transparent 70%);
+  filter: blur(10px);
+}
+
+/* 唱机臂 */
+.tonearm {
+  position: absolute; right: -6%; top: 4%; width: 42%; height: 62%;
+  transform-origin: 82% 12%; transform: rotate(-18deg);
+  transition: transform var(--d-slow) var(--ease-soft);
+  pointer-events: none;
+}
+.tonearm.is-on { transform: rotate(4deg); }
+.tonearm__pivot {
+  position: absolute; right: 6%; top: 0; width: 26px; height: 26px; border-radius: 50%;
+  background: linear-gradient(150deg, var(--surface-3), var(--surface-1));
+  border: 1px solid var(--line-strong);
+}
+.tonearm__tube {
+  position: absolute; right: 17%; top: 15%; width: 3px; height: 78%;
+  background: linear-gradient(var(--line-strong), var(--text-3));
+  transform: rotate(24deg); transform-origin: top center; border-radius: 2px;
+}
+.tonearm__head {
+  position: absolute; left: 24%; bottom: 4%; width: 16px; height: 22px;
+  border-radius: 4px; background: var(--text-2); transform: rotate(24deg);
+}
+
+/* 左栏底部：技术读数 + 收藏 */
+.np__specs {
+  margin-top: clamp(16px, 3vh, 34px);
+  display: flex; flex-direction: column; align-items: center; gap: var(--sp-3);
+}
+.np__title-block { min-width: 0; }
+.np__eyebrow {
+  display: flex; align-items: center; gap: var(--sp-2);
+  font-family: var(--f-mono); font-size: var(--fs-11); letter-spacing: .18em;
+  text-transform: uppercase; color: var(--text-3); margin-bottom: var(--sp-3);
+}
+.np__title {
+  font-family: var(--f-display);
+  font-size: clamp(26px, 3.4vw, 44px); line-height: 1.14; font-weight: 700;
+  letter-spacing: -.015em; margin-bottom: var(--sp-2);
+  overflow-wrap: anywhere;
+}
+.np__artist { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-16); color: var(--text-2); }
+.np__artist a { border-bottom: 1px solid transparent; transition: border-color var(--d-fast); }
+.np__artist a:hover { border-color: var(--line-strong); }
+.np__album { font-size: var(--fs-13); color: var(--text-3); margin-top: 6px; }
+.np__tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: var(--sp-4); }
+.np__actions { display: flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-5); }
+
+/* 歌词预览（右栏） */
+.lyric-preview {
+  min-width: 0; min-height: 0; height: 100%;
+  display: flex; flex-direction: column;
+  justify-content: center; gap: var(--sp-5);
+  padding: var(--sp-4) 0;
+}
+.lyric-preview__list {
+  position: relative;
+  flex: 1 1 auto; min-height: 0;
+  max-height: 40vh; overflow: hidden;
+  -webkit-mask-image: linear-gradient(180deg, transparent, #000 20%, #000 76%, transparent);
+          mask-image: linear-gradient(180deg, transparent, #000 20%, #000 76%, transparent);
+}
+.lyric-preview__inner {
+  display: flex; flex-direction: column; gap: var(--sp-4);
+  transition: transform var(--d-slow) var(--ease-soft);
+  will-change: transform;
+}
+.ly-line {
+  font-family: var(--f-display); font-size: var(--fs-20); line-height: 1.5;
+  color: var(--ly-idle); font-weight: 500;
+  transition: color var(--d-slow) var(--ease-soft),
+              transform var(--d-slow) var(--ease-soft),
+              opacity var(--d-slow) var(--ease-soft),
+              filter var(--d-slow) var(--ease-soft);
+}
+.ly-line[data-state="prev2"] { opacity: .35; transform: scale(.94); }
+.ly-line[data-state="prev1"] { opacity: .58; transform: scale(.97); }
+.ly-line[data-state="active"] {
+  color: var(--ly-active); font-size: clamp(22px, 2.4vw, 32px); font-weight: 700;
+  text-shadow: var(--ly-glow); transform: scale(1);
+}
+.ly-line[data-state="next1"] { opacity: .5; }
+.ly-line[data-state="next2"] { opacity: .32; }
+.ly-line .word { transition: color var(--d-base) linear; }
+.ly-line[data-state="active"] .word.is-spun { color: var(--accent-text); }
+
+.np__right-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4);
+  padding-top: var(--sp-4); border-top: 1px solid var(--line);
+}
+.link-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: var(--fs-13); color: var(--text-3); padding: 6px 10px; border-radius: var(--r-sm);
+  transition: color var(--d-fast), background var(--d-fast);
+}
+.link-btn:hover { color: var(--text); background: var(--surface-1); }
+.link-btn svg { width: 15px; height: 15px; }
+
+/* ---------- 波形进度条 ---------- */
+.wave {
+  position: relative; padding: var(--sp-3) clamp(20px, 4.5vw, 76px) var(--sp-2);
+  touch-action: none; cursor: pointer;
+}
+.wave__bars {
+  display: flex; align-items: center; gap: 2px; height: var(--wave-h);
+  width: 100%;
+}
+.wave__bar {
+  flex: 1 1 auto; min-width: 1px; border-radius: var(--r-full);
+  background: var(--wave-idle);
+  /* 只过渡底色：transform 由每帧的 --lvl-rms 直接驱动，
+     给它 220ms 过渡会把脉冲低通滤平，看起来像没在跟音乐。 */
+  transition: background var(--d-fast) linear;
+  transform-origin: center;
+  /* 真实电平呼吸（替代与音频无关的 bar-live keyframes）：区间沿用旧 .82–1.1，
+     静音收到 .82、满电平 1.1，暂停时电平平滑衰减到 0 自然回到收拢态 */
+  transform: scaleY(calc(.82 + var(--lvl-rms) * .28));
+}
+/* 按位置给一点点增益差，避免整排竖条像被统一缩放；竖条本身的高度差来自真实 peaks */
+.wave__bar:nth-child(3n) { transform: scaleY(calc(.84 + var(--lvl-rms) * .34)); }
+.wave__bar:nth-child(4n+1) { transform: scaleY(calc(.8 + var(--lvl-rms) * .2)); }
+.wave__bar.is-played { background: var(--wave-play); }
+.wave__bar.is-head { background: var(--wave-head); box-shadow: var(--accent-glow); transform: scaleY(1.16); }
+.wave:hover .wave__bar { opacity: .95; }
+
+/* ---------- 音浪形态二：波浪线 ----------
+   单条线绕中轴上下摆动，与竖条共用同一条振幅包络；viewBox 1000×100 非等比铺满，
+   描边用 non-scaling-stroke 才不会因横向拉伸变成粗细不一。 */
+.wave__line { display: none; width: 100%; height: var(--wave-h); overflow: visible; }
+html[data-wave="line"] .wave__line { display: block; }
+html[data-wave="line"] .wave__bars { display: none; }
+.wave__path {
+  fill: none; stroke-linecap: round; stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+.wave__path--idle { stroke: var(--wave-idle); stroke-width: 1.6; }
+.wave__path--play { stroke: var(--wave-play); stroke-width: 2.2; filter: var(--wave-glow); }
+.wave__headbar { stroke: var(--wave-head); stroke-width: 1.3; opacity: .5; vector-effect: non-scaling-stroke; }
+.wave__head { fill: var(--wave-head); }
+/* 包络本身是静态的（点 x 就对应一个时间点），所以动效只做整体呼吸，
+   不让曲线横向滚动——那会让「拖到哪儿就是哪儿」的语义失效。
+   呼吸幅度不再跑 2.4s 定循环，而是随 --lvl-rms 真实起伏（区间与旧 wave-breath 一致）。 */
+.wave__breath {
+  transform-box: fill-box; transform-origin: center;
+  transform: scaleY(calc(.86 + var(--lvl-rms) * .22));
+}
+/* 竖条的呼吸已并入上面 .wave__bar 的电平驱动，这里不再有 per-bar keyframes；
+   #waveHead 圆点不随电平缩放，播放头落点始终由 waveLineYAt 精确贴线。 */
+.wave__hover-tip {
+  position: absolute; top: -8px; transform: translate(-50%,-100%);
+  padding: 4px 9px; border-radius: var(--r-xs);
+  background: var(--glass-strong); border: 1px solid var(--line);
+  font-family: var(--f-mono); font-size: var(--fs-11); color: var(--text);
+  white-space: nowrap; opacity: 0; pointer-events: none;
+  transition: opacity var(--d-fast) var(--ease-out);
+  backdrop-filter: blur(12px);
+}
+.wave:hover .wave__hover-tip, .wave:focus-visible .wave__hover-tip { opacity: 1; }
+.wave__times {
+  display: flex; justify-content: space-between;
+  font-family: var(--f-mono); font-size: var(--fs-12); color: var(--text-3);
+  padding-top: 2px;
+}
+.wave__times .cur { color: var(--text-2); }
+
+/* ---------- 底部控制条 ---------- */
+.controls {
+  display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
+  gap: var(--sp-4);
+  padding: var(--sp-3) clamp(20px, 4.5vw, 76px) var(--sp-5);
+}
+.controls__left { display: flex; align-items: center; gap: var(--sp-1); justify-self: start; }
+.controls__center { display: flex; align-items: center; gap: var(--sp-4); justify-self: center; }
+.controls__right { display: flex; align-items: center; gap: var(--sp-2); justify-self: end; }
+
+.play-btn {
+  width: var(--ctl-size-lg); height: var(--ctl-size-lg); border-radius: 50%;
+  display: grid; place-items: center; color: var(--text);
+  border: 1.5px solid var(--line-strong);
+  background: var(--surface-1);
+  backdrop-filter: blur(var(--chrome-blur));
+  transition: transform var(--d-fast) var(--ease-out),
+              background var(--d-fast) var(--ease-out),
+              border-color var(--d-fast) var(--ease-out),
+              box-shadow var(--d-fast) var(--ease-out);
+  position: relative;
+}
+.play-btn svg { width: 24px; height: 24px; }
+.play-btn:hover { background: var(--surface-3); border-color: var(--accent-line); }
+.play-btn:active { transform: scale(.94); }
+.play-btn .ico-pause { display: none; }
+.play-btn.is-playing .ico-play { display: none; }
+.play-btn.is-playing .ico-pause { display: block; }
+
+.skip-btn { width: 50px; height: 50px; }
+.skip-btn svg { width: 22px; height: 22px; }
+
+.volume { display: flex; align-items: center; gap: var(--sp-2); width: 132px; }
+.volume .slider { flex: 1; }
+
+/* ---------- 全屏歌词视图 ---------- */
+.lyrics {
+  height: 100%; display: grid; grid-template-rows: auto 1fr auto;
+  padding: var(--sp-4) clamp(20px, 5vw, 90px) var(--sp-6);
+}
+/* 标题块（封面 + 歌名）作为整体横向居中，歌词模式徽标靠右，不参与居中计算 */
+.lyrics__head {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center; gap: var(--sp-4); padding-bottom: var(--sp-4);
+}
+.lyrics__title {
+  grid-column: 2; justify-self: center;
+  display: flex; align-items: center; gap: var(--sp-4);
+  min-width: 0; text-align: left;
+}
+.lyrics__mode { grid-column: 3; justify-self: end; }
+.lyrics__cover { width: 56px; height: 56px; border-radius: var(--r-md); overflow: hidden; box-shadow: var(--shadow-2); flex: none; position: relative; }
+.lyrics__cover img { width: 100%; height: 100%; object-fit: cover; }
+.lyrics__id { min-width: 0; }
+.lyrics__id h3 { font-family: var(--f-display); font-size: var(--fs-20); font-weight: 650; }
+.lyrics__id p { font-size: var(--fs-13); color: var(--text-3); }
+.lyrics__scroller {
+  position: relative; overflow-y: auto; overflow-x: hidden;
+  scroll-snap-type: y proximity;
+  -webkit-mask-image: linear-gradient(180deg, transparent, #000 12%, #000 84%, transparent);
+          mask-image: linear-gradient(180deg, transparent, #000 12%, #000 84%, transparent);
+}
+/* 横向内边距用于吸收当前行 scale(1.02) 产生的溢出（1024 档实测 scrollWidth 比 clientWidth 大 9px），
+   避免歌词在窄容器里被裁切；文本仍靠 margin-inline:auto + text-align:center 保持横向居中。 */
+.lyrics__inner {
+  width: 100%; max-width: 960px; margin-inline: auto;
+  padding: 42% clamp(16px, 2.2vw, 32px) 46%;
+  display: flex; flex-direction: column; gap: var(--sp-6);
+}
+.ly-line--full {
+  font-family: var(--f-display); font-size: clamp(20px, 2.6vw, 34px);
+  line-height: 1.45; font-weight: 600; color: var(--ly-idle);
+  text-align: center;
+  scroll-snap-align: center;
+  transition: color var(--d-slow) var(--ease-soft), transform var(--d-slow) var(--ease-soft), opacity var(--d-slow);
+}
+.ly-line--full[data-state="active"] {
+  color: var(--ly-active); text-shadow: var(--ly-glow); transform: scale(1.02);
+}
+.ly-line--full[data-state="prev1"], .ly-line--full[data-state="next1"] { opacity: .55; }
+.ly-line--full[data-state="prev2"], .ly-line--full[data-state="next2"] { opacity: .32; }
+.ly-line--full[data-state="far"] { opacity: .16; }
+.lyrics__credit {
+  font-size: var(--fs-12); color: var(--text-3); text-align: center; padding-top: var(--sp-3);
+}
+/* 窄屏两侧留白不足以容纳靠右徽标时，改为「标题块 + 徽标」纵向居中堆叠，避免挤压偏移 */
+@media (max-width: 560px) {
+  .lyrics__head { grid-template-columns: minmax(0, 1fr); justify-items: center; gap: var(--sp-3); }
+  .lyrics__title, .lyrics__mode { grid-column: 1; justify-self: center; }
+}
+
+/* ---------- 队列视图 ---------- */
+.queue { height: 100%; display: flex; flex-direction: column; padding: var(--sp-4) clamp(16px, 3vw, 48px) var(--sp-6); }
+.queue__head { display: flex; align-items: baseline; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3) var(--sp-4); }
+.queue__head h3 { font-family: var(--f-display); font-size: var(--fs-24); font-weight: 680; }
+.queue__head span { font-family: var(--f-mono); font-size: var(--fs-12); color: var(--text-3); }
+.queue__list { flex: 1; overflow-y: auto; padding-right: 4px; }
+.queue__section {
+  font-family: var(--f-mono); font-size: var(--fs-11); letter-spacing: .14em;
+  text-transform: uppercase; color: var(--text-3);
+  padding: var(--sp-4) var(--sp-3) var(--sp-2);
+}
+.queue__row { cursor: pointer; }
+.queue__row .del { opacity: 0; }
+.queue__row:hover .del { opacity: 1; }
+
+/* ---------- 音乐库视图 ---------- */
+.library { height: 100%; }
+.library__inner { padding: var(--sp-4) clamp(16px, 3vw, 48px) var(--sp-10); }
+.sect { margin-bottom: var(--sp-8); }
+.sect__head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-4); margin-bottom: var(--sp-4); }
+.sect__head h3 { font-family: var(--f-display); font-size: var(--fs-18); font-weight: 660; }
+.sect__head .more { font-size: var(--fs-13); color: var(--text-3); }
+.sect__head .more:hover { color: var(--accent-text); }
+
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: var(--sp-4); }
+.card {
+  padding: var(--sp-3); border-radius: var(--r-lg);
+  background: var(--surface-1); border: 1px solid var(--line);
+  transition: background var(--d-base) var(--ease-out),
+              transform var(--d-base) var(--ease-out),
+              border-color var(--d-base) var(--ease-out),
+              box-shadow var(--d-base) var(--ease-out);
+  text-align: left; position: relative; overflow: hidden;
+}
+.card:hover { background: var(--surface-2); transform: translateY(-4px); box-shadow: var(--shadow-2); border-color: var(--line-strong); }
+.card__art { position: relative; aspect-ratio: 1; border-radius: var(--r-md); overflow: hidden; box-shadow: var(--shadow-1); }
+.card__art img { width: 100%; height: 100%; object-fit: cover; transition: transform var(--d-slow) var(--ease-soft); }
+.card:hover .card__art img { transform: scale(1.05); }
+.card__fab {
+  position: absolute; right: 10px; bottom: 10px; width: 42px; height: 42px; border-radius: 50%;
+  display: grid; place-items: center; background: var(--accent); color: var(--on-accent);
+  box-shadow: var(--accent-glow), var(--shadow-2);
+  opacity: 0; transform: translateY(10px) scale(.9);
+  transition: opacity var(--d-base) var(--ease-out), transform var(--d-base) var(--ease-out);
+}
+.card__fab svg { width: 18px; height: 18px; }
+.card:hover .card__fab, .card:focus-within .card__fab { opacity: 1; transform: none; }
+.card__title { margin-top: var(--sp-3); font-size: var(--fs-14); font-weight: 620; }
+.card__sub { font-size: var(--fs-12); color: var(--text-3); margin-top: 2px; }
+
+.hero {
+  position: relative; border-radius: var(--r-xl); overflow: hidden;
+  border: 1px solid var(--line); padding: clamp(20px, 3vw, 36px);
+  display: grid; grid-template-columns: minmax(0,1fr) auto; gap: var(--sp-6); align-items: end;
+  min-height: 208px; margin-bottom: var(--sp-8);
+  background: var(--surface-1);
+}
+.hero__bg { position: absolute; inset: 0; }
+.hero__bg img { width: 100%; height: 100%; object-fit: cover; filter: saturate(1.15); }
+.hero__bg::after {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--bg) 84%, transparent) 0%, color-mix(in srgb, var(--bg) 46%, transparent) 60%, color-mix(in srgb, var(--bg) 76%, transparent) 100%);
+}
+.hero__c { position: relative; z-index: 1; max-width: 560px; }
+.hero__kicker { font-family: var(--f-mono); font-size: var(--fs-11); letter-spacing: .18em; text-transform: uppercase; color: var(--accent-text); }
+.hero__t { font-family: var(--f-display); font-size: clamp(24px, 3vw, 38px); font-weight: 720; line-height: 1.16; margin: var(--sp-2) 0; }
+.hero__d { color: var(--text-2); font-size: var(--fs-14); max-width: 46ch; }
+.hero__x { position: relative; z-index: 1; display: flex; gap: var(--sp-3); align-items: center; }
+
+/* ---------- 迷你条（非播放视图） ---------- */
+.minibar {
+  display: none; align-items: center; gap: var(--sp-3);
+  margin: 0 clamp(16px, 3vw, 48px) var(--sp-4);
+  padding: var(--sp-2) var(--sp-3); border-radius: var(--r-lg);
+  background: var(--glass); border: 1px solid var(--line);
+  backdrop-filter: blur(var(--chrome-blur)); box-shadow: var(--shadow-2);
+  cursor: pointer; position: relative; overflow: hidden;
+}
+.minibar.is-on { display: grid; grid-template-columns: auto minmax(0,1fr) auto auto; }
+.minibar__prog { position: absolute; left: 0; bottom: 0; height: 2px; background: var(--accent); width: 0%; }
+/* position: relative 是给封面降级占位（.cover__ph）当包含块的：盒本身尺寸定死，占位脱流，
+   所以迷你条不会因为「有没有封面」改高度 */
+.minibar__art { width: 40px; height: 40px; border-radius: var(--r-sm); overflow: hidden; position: relative; }
+.minibar__art img { width: 100%; height: 100%; object-fit: cover; }
+.minibar__id { min-width: 0; }
+.minibar__t { font-size: var(--fs-13); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.minibar__a { font-size: var(--fs-12); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- 主题选择器 ---------- */
+.themes { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: var(--sp-3); }
+.theme-opt {
+  position: relative; text-align: left; padding: var(--sp-3);
+  border-radius: var(--r-md); border: 1px solid var(--line);
+  background: var(--surface-1);
+  transition: border-color var(--d-fast), background var(--d-fast), transform var(--d-fast);
+}
+.theme-opt:hover { background: var(--surface-2); transform: translateY(-2px); }
+.theme-opt[aria-checked="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent-line); }
+.theme-opt__sw { display: flex; gap: 4px; margin-bottom: var(--sp-2); }
+.theme-opt__sw i { width: 20px; height: 20px; border-radius: 6px; border: 1px solid rgba(255,255,255,.14); }
+.theme-opt__n { font-size: var(--fs-13); font-weight: 620; }
+.theme-opt__e { font-family: var(--f-mono); font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--text-3); }
+.theme-opt__check {
+  position: absolute; right: 10px; top: 10px; width: 18px; height: 18px; border-radius: 50%;
+  background: var(--accent); color: var(--on-accent); display: none; place-items: center;
+}
+.theme-opt__check svg { width: 12px; height: 12px; }
+.theme-opt[aria-checked="true"] .theme-opt__check { display: grid; }
+
+.accents { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
+.accent-dot {
+  width: 34px; height: 34px; border-radius: 50%; position: relative;
+  border: 1px solid var(--line);
+  transition: transform var(--d-fast) var(--ease-out);
+}
+.accent-dot:hover { transform: scale(1.1); }
+.accent-dot[aria-checked="true"]::after {
+  content: ""; position: absolute; inset: -5px; border-radius: 50%;
+  border: 1.5px solid var(--text-2);
+}
+
+.field { margin-bottom: var(--sp-4); }
+.field__hint { font-size: var(--fs-12); color: var(--text-3); line-height: 1.5; margin-top: var(--sp-2); }
+.field__label { display: flex; align-items: center; justify-content: space-between; font-size: var(--fs-13); color: var(--text-2); margin-bottom: var(--sp-2); }
+.field__val { font-family: var(--f-mono); font-size: var(--fs-12); color: var(--text-3); }
+.seg { display: flex; gap: 3px; padding: 3px; background: var(--surface-1); border: 1px solid var(--line); border-radius: var(--r-md); }
+.seg button { flex: 1; padding: 8px; border-radius: var(--r-sm); font-size: var(--fs-13); color: var(--text-3); }
+.seg button[aria-pressed="true"] { background: var(--surface-3); color: var(--text); font-weight: 600; }
+
+.kbd {
+  font-family: var(--f-mono); font-size: 11px; padding: 2px 6px; border-radius: 5px;
+  border: 1px solid var(--line-strong); background: var(--surface-1); color: var(--text-2);
+}
+.shortcuts { display: flex; flex-direction: column; gap: var(--sp-2); }
+.shortcuts li { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); font-size: var(--fs-13); color: var(--text-2); }
+
+/* ---------- 响应式 ---------- */
+@media (max-width: 1080px) {
+  /* safe center：内容高于容器时贴顶排布，否则居中。
+     裸 center 会把溢出的顶部推到 scrollTop=0 之上，唱片被裁且滚不回去。 */
+  .np {
+    grid-template-columns: 1fr;
+    grid-template-rows: none;
+    align-content: safe center;
+    gap: var(--sp-5);
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+  }
+  .disc-wrap { justify-self: center; }
+  .disc-halo { width: min(46vw, 264px); }
+  /* 单栏堆叠时取消 min-height:0：否则固定高的 .np 在窄屏会把歌词列所在的
+     auto 行压扁，导致信息区与歌词预览上下重叠（375×812 实测）。 */
+  .lyric-preview { height: auto; min-height: auto; gap: var(--sp-4); }
+  .lyric-preview__list { max-height: 20vh; }
+  .hero { grid-template-columns: 1fr; }
+  .hero__x { justify-self: start; }
+}
+@media (max-width: 900px) {
+  .brand__sub { display: none; }
+  .topbar { gap: var(--sp-2); }
+  /* 音质徽标是纯信息件：加入音浪开关后，传输轨在 721–760 这段的 min-content
+     实测要 745（视口 721），让它先让位，五个控件全部保住、不必新增断点。 */
+  #bitDepth { display: none; }
+}
+@media (max-width: 720px) {
+  /* 顶栏必须能缩进 375：品牌只留图形标、搜索入口收起，否则 .app 被 min-content 撑宽 */
+  .topbar { padding: var(--sp-2) var(--sp-3); min-height: 56px; gap: var(--sp-2); }
+  .brand__name, .brand__sub { display: none; }
+  .brand { gap: 0; }
+  #btnSearch { display: none; }
+  .segmented__btn span { display: none; }
+  .segmented__btn { padding: 8px 12px; }
+  .np { padding: var(--sp-3) var(--sp-4) var(--sp-4); }
+  .controls { grid-template-columns: auto 1fr auto; padding: var(--sp-2) var(--sp-4) var(--sp-5); }
+  /* 原本只作用于 .controls__left，右轨带 hide-sm 的按钮其实一直没被收起过。
+     改成通用工具类后按名生效：写真/歌词开关刻意保留（手机端仍需要），
+     只有音浪形态与左轨冗余项退出窄屏传输条。 */
+  .hide-sm { display: none; }
+  .controls__center { gap: var(--sp-3); }
+  .volume { display: none; }
+  .wave { --wave-h: 34px; padding: var(--sp-2) var(--sp-4); }
+  .disc-halo { width: min(66vw, 260px); }
+  .np__title { font-size: var(--fs-24); }
+  .cards { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+  .toast-wrap { bottom: 168px; }
+}
+@media (max-width: 420px) {
+  /* 顶栏 / 传输条的 min-content 原本 392px，会把 .app 的隐式网格列撑破整页。
+     快速换肤入口在 375 收起——完整主题选择器仍在「外观设置」抽屉里。 */
+  #btnThemeQuick { display: none; }
+  .topbar { gap: var(--sp-1); }
+  .segmented { gap: 1px; padding: 2px; }
+  .segmented__btn { padding: 8px 9px; }
+  .np__actions { flex-wrap: wrap; }
+  .disc-halo { width: min(72vw, 260px); }
+  .controls { padding-left: var(--sp-3); padding-right: var(--sp-3); gap: var(--sp-2); }
+  .controls__center { gap: var(--sp-2); }
+  .skip-btn { width: 46px; height: 46px; }
+}
+
+/* ---------- 状态类：写真模式 / 隐藏歌词 / 精简传输条 ---------- */
+.np--photo .disc { border-radius: var(--r-xl); }
+/* 写真 / 海报模式：方形封面定格 → 既关掉 CSS 兜底，也撤掉合成层提示（useDiscSpin 同条件 cancel WAAPI） */
+.np--photo .disc__spin { animation: none; will-change: auto; }
+.np--photo .disc-halo::before,
+.np--photo .disc-halo::after { display: none; }
+.np--photo .disc__grooves,
+.np--photo .disc__label,
+.np--photo .tonearm { display: none; }
+.np--photo .disc-shadow { width: 66%; bottom: -3%; }
+
+.np--nolyric .lyric-preview__list { display: none; }
+.np--nolyric .lyric-preview { justify-content: center; gap: var(--sp-8); }
+
+.dock--slim .wave { --wave-h: 26px; padding-top: var(--sp-2); }
+.dock--slim .wave__times { display: none; }
+.dock--slim .controls { padding-bottom: var(--sp-4); }
+
+/* viewport-fit=cover 已开启，外壳统一吃系统栏间隙：刘海顶、手势条底、横屏圆角侧 */
+.app {
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+.sheet { right: env(safe-area-inset-right); }

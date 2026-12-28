@@ -1,0 +1,120 @@
+/* ==========================================================================
+   SOFORGE MUSIC · Showcase board — 设计规范总览
+   ========================================================================== */
+body { overflow: auto; }
+.board { max-width: 1240px; margin: 0 auto; padding: 0 clamp(16px, 4vw, 48px) 120px; }
+
+.board__hero {
+  padding: clamp(40px, 7vw, 96px) 0 var(--sp-12);
+  border-bottom: 1px solid var(--line);
+  display: grid; grid-template-columns: minmax(0,1fr) auto; gap: var(--sp-8); align-items: end;
+}
+.board__kicker {
+  font-family: var(--f-mono); font-size: var(--fs-12); letter-spacing: .2em;
+  text-transform: uppercase; color: var(--accent-text);
+}
+.board__h1 {
+  font-family: var(--f-display); font-size: clamp(34px, 6vw, 68px); font-weight: 720;
+  line-height: 1.04; letter-spacing: -.03em; margin: var(--sp-3) 0 var(--sp-4);
+}
+.board__lede { color: var(--text-2); font-size: var(--fs-16); max-width: 62ch; }
+.board__meta { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-5); }
+.board__back { display: inline-flex; }
+/* 行内按钮之间只剩一个空格的间距，抬到令牌节奏 */
+.board__back + .board__back { margin-left: var(--sp-2); }
+
+.sec { padding: var(--sp-16) 0; border-bottom: 1px solid var(--line); }
+.sec:last-child { border-bottom: 0; }
+.sec__no {
+  font-family: var(--f-mono); font-size: var(--fs-12); color: var(--text-3); letter-spacing: .16em;
+}
+.sec__h {
+  font-family: var(--f-display); font-size: clamp(22px, 3vw, 34px); font-weight: 700;
+  letter-spacing: -.02em; margin: 6px 0 var(--sp-2);
+}
+.sec__d { color: var(--text-2); max-width: 74ch; margin-bottom: var(--sp-8); font-size: var(--fs-14); }
+
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: var(--sp-6); }
+.grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--sp-5); }
+.grid4 { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: var(--sp-4); }
+
+.panel {
+  border: 1px solid var(--line); border-radius: var(--r-lg); padding: var(--sp-5);
+  background: var(--surface-1);
+}
+.panel__t { font-size: var(--fs-13); font-weight: 650; margin-bottom: var(--sp-3); }
+.panel__note { font-size: var(--fs-12); color: var(--text-3); margin-top: var(--sp-3); line-height: 1.55; }
+
+table.tt { width: 100%; border-collapse: collapse; font-size: var(--fs-13); }
+table.tt th, table.tt td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+table.tt th {
+  font-family: var(--f-mono); font-size: var(--fs-11); letter-spacing: .1em; text-transform: uppercase;
+  color: var(--text-3); font-weight: 500; position: sticky; top: 0; background: var(--bg); z-index: 1;
+}
+table.tt td.mono { font-family: var(--f-mono); font-size: var(--fs-12); color: var(--text-2); }
+table.tt tr:hover td { background: var(--surface-1); }
+.sw { width: 26px; height: 26px; border-radius: 7px; border: 1px solid var(--line-strong); display: inline-block; vertical-align: middle; }
+.pass { color: var(--accent-text); font-family: var(--f-mono); font-size: var(--fs-12); }
+.fail { color: #ef4444; font-family: var(--f-mono); font-size: var(--fs-12); }
+html[data-theme="linen"] .fail { color: #b91c1c; }
+
+.type-row { display: flex; align-items: baseline; gap: var(--sp-5); padding: var(--sp-3) 0; border-bottom: 1px dashed var(--line); }
+.type-row:last-child { border-bottom: 0; }
+.type-row .tag { font-family: var(--f-mono); font-size: var(--fs-11); color: var(--text-3); width: 128px; flex: none; }
+
+.scale-row { display: flex; align-items: center; gap: var(--sp-3); margin-bottom: var(--sp-2); }
+.scale-box { background: var(--accent-wash); border: 1px solid var(--accent-line); border-radius: 4px; height: 18px; }
+
+.demo-wave { --wave-h: 56px; padding: var(--sp-3) 0; }
+.stack { display: flex; flex-direction: column; gap: var(--sp-4); }
+.stack-h { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
+
+.theme-card {
+  border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden;
+  background: var(--surface-1); cursor: pointer; text-align: left;
+  transition: transform var(--d-base) var(--ease-out), border-color var(--d-base), box-shadow var(--d-base);
+}
+.theme-card:hover { transform: translateY(-4px); box-shadow: var(--shadow-2); border-color: var(--line-strong); }
+.theme-card[aria-current="true"] { border-color: var(--accent); }
+.theme-card__strip { height: 76px; display: flex; }
+.theme-card__strip i { flex: 1; }
+.theme-card__b { padding: var(--sp-3) var(--sp-4); }
+.theme-card__n { font-weight: 650; font-size: var(--fs-14); }
+.theme-card__e { font-family: var(--f-mono); font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--text-3); }
+.theme-card__u { font-size: var(--fs-12); color: var(--text-3); margin-top: 4px; }
+
+.mini-player {
+  border-radius: var(--r-xl); padding: var(--sp-5); border: 1px solid var(--line);
+  background: var(--glass); backdrop-filter: blur(var(--chrome-blur)); box-shadow: var(--shadow-2);
+  display: grid; gap: var(--sp-4);
+}
+.mini-player__top { display: flex; align-items: center; gap: var(--sp-3); }
+.mini-player__art { width: 56px; height: 56px; border-radius: var(--r-md); overflow: hidden; box-shadow: var(--shadow-1); }
+.mini-player__art img { width: 100%; height: 100%; object-fit: cover; }
+
+.rule-list { display: grid; gap: var(--sp-3); }
+.rule {
+  display: grid; grid-template-columns: 26px minmax(0,1fr); gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4); border-radius: var(--r-md);
+  background: var(--surface-1); border: 1px solid var(--line); font-size: var(--fs-13); color: var(--text-2);
+}
+.rule b { color: var(--text); font-weight: 620; }
+.rule .no { color: #ef4444; font-family: var(--f-mono); }
+.rule .yes { color: var(--accent-text); font-family: var(--f-mono); }
+html[data-theme="linen"] .rule .no { color: #b91c1c; }
+
+.frames { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--sp-5); }
+.frame { border: 1px solid var(--line); border-radius: var(--r-lg); padding: var(--sp-4); background: var(--surface-1); }
+.frame__bar { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--sp-3); }
+.frame__w { font-family: var(--f-mono); font-size: var(--fs-11); color: var(--text-3); }
+.frame__box { border: 1px dashed var(--line-strong); border-radius: var(--r-sm); padding: var(--sp-2); }
+.frame__box > div { border-radius: 4px; background: var(--accent-wash); border: 1px solid var(--accent-line); margin-bottom: 4px; }
+
+/* 演示用的音浪形态切换：局部 data-shape，不借用全局 data-wave 轴 */
+.demo-wave[data-shape="line"] .wave__line { display: block; }
+.demo-wave[data-shape="line"] .wave__bars { display: none; }
+
+@media (max-width: 760px) {
+  .board__hero { grid-template-columns: 1fr; align-items: start; }
+  .type-row .tag { width: 84px; }
+}

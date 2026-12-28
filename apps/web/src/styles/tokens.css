@@ -1,0 +1,451 @@
+/* ==========================================================================
+   SOFORGE MUSIC · Design Tokens
+   三层令牌：primitives(原始值) → semantic(语义) → component(组件)
+   主题切换 = 覆写 semantic 层；组件层只引用 semantic，不写字面量。
+   ========================================================================== */
+
+/* ---------- 1. Primitives ---------- */
+:root {
+  /* 中性阶（暗场） */
+  --n-0:  #06070a;
+  --n-5:  #0b0d12;
+  --n-10: #12151c;
+  --n-15: #191d26;
+  --n-20: #21262f;
+  --n-30: #2c323d;
+  --n-40: #3d4552;
+  --n-50: #5b6472;
+  --n-60: #7d8794;
+  --n-70: #a8b1bd;
+  --n-80: #cdd4dd;
+  --n-90: #e8ecf1;
+  --n-100:#ffffff;
+
+  /* 阶 */
+  --sp-1: 4px;   --sp-2: 8px;   --sp-3: 12px;  --sp-4: 16px;
+  --sp-5: 20px;  --sp-6: 24px;  --sp-8: 32px;  --sp-10: 40px;
+  --sp-12: 48px; --sp-16: 64px; --sp-20: 80px;
+
+  --r-xs: 6px; --r-sm: 10px; --r-md: 14px; --r-lg: 20px;
+  --r-xl: 28px; --r-2xl: 40px; --r-full: 999px;
+
+  --fs-11: 11px; --fs-12: 12px; --fs-13: 13px; --fs-14: 14px;
+  --fs-16: 16px; --fs-18: 18px; --fs-20: 20px; --fs-24: 24px;
+  --fs-32: 32px; --fs-44: 44px;
+
+  /* 字体族：拉丁用几何无衬线，中文回落系统黑体，等宽用于技术读数 */
+  --f-display: "Space Grotesk", "PingFang SC", "HarmonyOS Sans SC",
+               "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  --f-body:    "Inter", "PingFang SC", "HarmonyOS Sans SC",
+               "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  --f-mono:    "JetBrains Mono", "SFMono-Regular", Consolas,
+               "Liberation Mono", monospace;
+
+  /* 动效 */
+  /* --d-spin = 唱片每圈时长，只给 CSS 兜底动画用（.disc__spin）。
+     线上主路径是 WAAPI，周期常量在 hooks/useDiscSpin.ts 的 DISC_SPIN_MS，
+     两处必须同值——useDiscSpin.test.tsx 有同步用例守着。 */
+  --d-fast: 140ms; --d-base: 220ms; --d-slow: 360ms; --d-sheen: 9s; --d-spin: 24s;
+  --ease-out: cubic-bezier(.22,.61,.36,1);
+  --ease-in:  cubic-bezier(.4,0,1,1);
+  --ease-soft: cubic-bezier(.33,.1,.2,1);
+
+  /* 默认强调色（月白青） */
+  --a-h: 190; --a-s: 88%; --a-l: 58%;
+  --b-h: 262; --b-s: 82%; --b-l: 66%;
+}
+
+/* ---------- 2. Semantic · 主题 ---------- */
+
+/* 墨夜 Obsidian —— 默认，OLED 近黑 + 冷白光环 */
+html[data-theme="obsidian"] {
+  color-scheme: dark;
+  --bg:            #06070a;
+  --bg-veil:       rgba(6,7,10,.72);
+  --surface-1:     rgba(255,255,255,.045);
+  --surface-2:     rgba(255,255,255,.075);
+  --surface-3:     rgba(255,255,255,.11);
+  --surface-solid: #12151c;
+  --glass:         rgba(14,17,23,.62);
+  --glass-strong:  rgba(9,11,15,.86);
+  --line:          rgba(255,255,255,.10);
+  --line-strong:   rgba(255,255,255,.20);
+  --text:          #f2f5f8;
+  --text-2:        #b9c2cd;
+  --text-3:        #79838f;
+  --text-inv:      #0a0c10;
+  --scrim:         linear-gradient(180deg, rgba(6,7,10,.55) 0%, rgba(6,7,10,.28) 32%, rgba(6,7,10,.82) 78%, #06070a 100%);
+  --art-blur:      8px;
+  --poster-ink:    6 7 10;
+  /* 海报态次要文字提亮档：暗场往 --text 靠，素白往 --text 压深（覆写见 4b） */
+  --poster-text-2: #e8eef6;
+  --poster-text-3: #cfd8e4;
+  --art-dim:       .62;
+  --shadow-1: 0 1px 2px rgba(0,0,0,.5);
+  --shadow-2: 0 12px 32px -8px rgba(0,0,0,.7);
+  --shadow-3: 0 28px 80px -20px rgba(0,0,0,.85);
+  --grain-op: .05;
+}
+
+/* 深海 Abyss —— 午夜靛蓝 + 电光蓝 */
+html[data-theme="abyss"] {
+  color-scheme: dark;
+  --bg:            #070b1a;
+  --bg-veil:       rgba(7,11,26,.72);
+  --surface-1:     rgba(120,170,255,.07);
+  --surface-2:     rgba(120,170,255,.11);
+  --surface-3:     rgba(120,170,255,.16);
+  --surface-solid: #0d1330;
+  --glass:         rgba(11,17,42,.62);
+  --glass-strong:  rgba(7,11,26,.86);
+  --line:          rgba(150,190,255,.14);
+  --line-strong:   rgba(150,190,255,.26);
+  --text:          #eef4ff;
+  --text-2:        #b3c4e6;
+  --text-3:        #7285ab;
+  --text-inv:      #060a18;
+  --scrim:         linear-gradient(180deg, rgba(7,11,26,.58) 0%, rgba(7,11,26,.26) 32%, rgba(7,11,26,.84) 78%, #070b1a 100%);
+  --art-blur:      8px;
+  --poster-ink:    7 11 26;
+  /* 海报态次要文字提亮档：暗场往 --text 靠，素白往 --text 压深（覆写见 4b） */
+  --poster-text-2: #e2ebfc;
+  --poster-text-3: #cbd8f0;
+  --art-dim:       .58;
+  --shadow-1: 0 1px 2px rgba(0,4,14,.5);
+  --shadow-2: 0 12px 32px -8px rgba(0,4,14,.7);
+  --shadow-3: 0 28px 80px -20px rgba(0,4,14,.85);
+  --grain-op: .05;
+}
+
+/* 暮山 Ember —— 墨褐底 + 琥珀金（适配水墨/国风封面） */
+html[data-theme="ember"] {
+  color-scheme: dark;
+  --bg:            #0d0a07;
+  --bg-veil:       rgba(13,10,7,.72);
+  --surface-1:     rgba(255,205,140,.06);
+  --surface-2:     rgba(255,205,140,.10);
+  --surface-3:     rgba(255,205,140,.15);
+  --surface-solid: #17120c;
+  --glass:         rgba(20,15,10,.62);
+  --glass-strong:  rgba(13,10,7,.86);
+  --line:          rgba(255,214,158,.13);
+  --line-strong:   rgba(255,214,158,.26);
+  --text:          #fbf4e9;
+  --text-2:        #d5c3ab;
+  --text-3:        #97836c;
+  --text-inv:      #160f06;
+  --scrim:         linear-gradient(180deg, rgba(13,10,7,.55) 0%, rgba(13,10,7,.24) 32%, rgba(13,10,7,.84) 78%, #0d0a07 100%);
+  --art-blur:      8px;
+  --poster-ink:    13 10 7;
+  /* 海报态次要文字提亮档：暗场往 --text 靠，素白往 --text 压深（覆写见 4b） */
+  --poster-text-2: #f6ead8;
+  --poster-text-3: #e2d1b7;
+  --art-dim:       .55;
+  --shadow-1: 0 1px 2px rgba(10,5,0,.5);
+  --shadow-2: 0 12px 32px -8px rgba(10,5,0,.7);
+  --shadow-3: 0 28px 80px -20px rgba(10,5,0,.85);
+  --grain-op: .06;
+}
+
+/* 苔原 Verdant —— 墨绿底 + 翡翠 */
+html[data-theme="verdant"] {
+  color-scheme: dark;
+  --bg:            #06100c;
+  --bg-veil:       rgba(6,16,12,.72);
+  --surface-1:     rgba(120,255,200,.06);
+  --surface-2:     rgba(120,255,200,.10);
+  --surface-3:     rgba(120,255,200,.15);
+  --surface-solid: #0b1a14;
+  --glass:         rgba(8,22,17,.62);
+  --glass-strong:  rgba(6,16,12,.86);
+  --line:          rgba(150,255,215,.13);
+  --line-strong:   rgba(150,255,215,.26);
+  --text:          #eefaf4;
+  --text-2:        #adcec0;
+  --text-3:        #6d8d80;
+  --text-inv:      #04140d;
+  --scrim:         linear-gradient(180deg, rgba(6,16,12,.55) 0%, rgba(6,16,12,.24) 32%, rgba(6,16,12,.84) 78%, #06100c 100%);
+  --art-blur:      8px;
+  --poster-ink:    6 16 12;
+  /* 海报态次要文字提亮档：暗场往 --text 靠，素白往 --text 压深（覆写见 4b） */
+  --poster-text-2: #dcf0e5;
+  --poster-text-3: #c2ded5;
+  --art-dim:       .58;
+  --shadow-1: 0 1px 2px rgba(0,10,6,.5);
+  --shadow-2: 0 12px 32px -8px rgba(0,10,6,.7);
+  --shadow-3: 0 28px 80px -20px rgba(0,10,6,.85);
+  --grain-op: .05;
+}
+
+/* 霓虹 Plasma —— 紫红青，演出感 */
+html[data-theme="plasma"] {
+  color-scheme: dark;
+  --bg:            #08060f;
+  --bg-veil:       rgba(8,6,15,.7);
+  --surface-1:     rgba(210,150,255,.07);
+  --surface-2:     rgba(210,150,255,.12);
+  --surface-3:     rgba(210,150,255,.18);
+  --surface-solid: #130c1f;
+  --glass:         rgba(16,10,28,.6);
+  --glass-strong:  rgba(8,6,15,.86);
+  --line:          rgba(225,170,255,.15);
+  --line-strong:   rgba(225,170,255,.28);
+  --text:          #f7f0ff;
+  --text-2:        #cbb8e8;
+  --text-3:        #8e7aab;
+  --text-inv:      #140a1e;
+  --scrim:         linear-gradient(180deg, rgba(8,6,15,.52) 0%, rgba(8,6,15,.2) 34%, rgba(8,6,15,.84) 78%, #08060f 100%);
+  --art-blur:      8px;
+  --poster-ink:    8 6 15;
+  /* 海报态次要文字提亮档：暗场往 --text 靠，素白往 --text 压深（覆写见 4b） */
+  --poster-text-2: #f0e3fc;
+  --poster-text-3: #e0cef5;
+  --art-dim:       .52;
+  --shadow-1: 0 1px 2px rgba(6,0,12,.5);
+  --shadow-2: 0 12px 32px -8px rgba(6,0,12,.72);
+  --shadow-3: 0 28px 80px -20px rgba(6,0,12,.88);
+  --grain-op: .05;
+}
+
+/* 素白 Linen —— 浅色：宣纸 + 墨，验证浅场对比 */
+html[data-theme="linen"] {
+  color-scheme: light;
+  --bg:            #f4f1ea;
+  --bg-veil:       rgba(244,241,234,.72);
+  --surface-1:     rgba(28,26,22,.04);
+  --surface-2:     rgba(28,26,22,.07);
+  --surface-3:     rgba(28,26,22,.11);
+  --surface-solid: #fffdf8;
+  --glass:         rgba(255,253,248,.72);
+  --glass-strong:  rgba(250,247,240,.9);
+  --line:          rgba(28,26,22,.13);
+  --line-strong:   rgba(28,26,22,.26);
+  --text:          #1b1a17;
+  --text-2:        #4a473f;
+  --text-3:        #6b6659;
+  --text-inv:      #fffdf7;
+  --scrim:         linear-gradient(180deg, rgba(244,241,234,.62) 0%, rgba(244,241,234,.34) 32%, rgba(244,241,234,.88) 78%, #f4f1ea 100%);
+  /* 浅场海报态用宣纸色「提亮」而非压暗，深色文本才有同等可读性 */
+  --art-blur:      6px;
+  --poster-ink:    244 241 234;
+  /* 海报态次要文字提亮档：暗场往 --text 靠，素白往 --text 压深（覆写见 4b） */
+  --poster-text-2: #2f2c26;
+  --poster-text-3: #3f3b33;
+  --art-dim:       .34;
+  --shadow-1: 0 1px 2px rgba(60,52,36,.12);
+  --shadow-2: 0 12px 28px -10px rgba(60,52,36,.24);
+  --shadow-3: 0 24px 64px -22px rgba(60,52,36,.34);
+  --grain-op: .04;
+}
+
+/* ---------- 3. 强调色（叠加在任意主题之上） ---------- */
+html[data-accent="moonlight"] { --a-h:190; --a-s:88%; --a-l:58%; --b-h:220; --b-s:80%; --b-l:66%; }
+html[data-accent="jade"]      { --a-h:158; --a-s:70%; --a-l:48%; --b-h:190; --b-s:76%; --b-l:60%; }
+html[data-accent="amber"]     { --a-h:36;  --a-s:94%; --a-l:56%; --b-h:14;  --b-s:88%; --b-l:60%; }
+html[data-accent="vermilion"] { --a-h:6;   --a-s:88%; --a-l:60%; --b-h:330; --b-s:82%; --b-l:60%; }
+html[data-accent="orchid"]    { --a-h:276; --a-s:84%; --a-l:64%; --b-h:320; --b-s:84%; --b-l:62%; }
+html[data-accent="glacier"]   { --a-h:212; --a-s:92%; --a-l:60%; --b-h:186; --b-s:78%; --b-l:58%; }
+
+/* 强调色派生（暗场：文本提亮；浅场：文本压深，保证 ≥4.5:1） */
+:root {
+  --accent:        hsl(var(--a-h) var(--a-s) var(--a-l));
+  --accent-hi:     hsl(var(--a-h) var(--a-s) 74%);
+  --accent-lo:     hsl(var(--a-h) var(--a-s) 42%);
+  --accent-2:      hsl(var(--b-h) var(--b-s) var(--b-l));
+  --accent-wash:   hsl(var(--a-h) var(--a-s) var(--a-l) / .14);
+  --accent-line:   hsl(var(--a-h) var(--a-s) var(--a-l) / .34);
+  --accent-glow:   0 0 24px hsl(var(--a-h) var(--a-s) var(--a-l) / .40);
+  --accent-glow-lg:0 0 64px hsl(var(--a-h) var(--a-s) var(--a-l) / .30);
+  --on-accent:     #04070a;
+  --accent-text:   var(--accent-hi);
+}
+/* 浅底：强调色必须压到 27% 明度，白字才有 ≥4.5:1；hover 反向变深而非变浅 */
+html[data-theme="linen"] {
+  --accent:        hsl(var(--a-h) var(--a-s) 27%);
+  --accent-hi:     hsl(var(--a-h) var(--a-s) 22%);
+  --accent-lo:     hsl(var(--a-h) var(--a-s) 17%);
+  --accent-2:      hsl(var(--b-h) var(--b-s) 32%);
+  --accent-wash:   hsl(var(--a-h) var(--a-s) 27% / .10);
+  --accent-line:   hsl(var(--a-h) var(--a-s) 27% / .28);
+  --accent-glow:   0 0 18px hsl(var(--a-h) var(--a-s) 27% / .20);
+  --accent-glow-lg:0 0 40px hsl(var(--a-h) var(--a-s) 27% / .14);
+  --wave-glow:     drop-shadow(0 0 6px hsl(var(--a-h) var(--a-s) 27% / .30));
+  --on-accent:     #fffdf7;
+  --accent-text:   var(--accent-lo);
+}
+
+/* ---------- 4. Component 层 ---------- */
+:root {
+  /* 光环 / 唱片 */
+  --halo-w: 2px;
+  --halo-color: hsl(var(--a-h) var(--a-s) 86% / .92);
+  --halo-glow: 0 0 0 1px hsl(var(--a-h) var(--a-s) 90% / .35),
+               0 0 34px hsl(var(--a-h) var(--a-s) 70% / .45),
+               0 0 90px hsl(var(--a-h) var(--a-s) 60% / .28);
+  --disc-face: var(--n-0);
+  --disc-label: var(--accent);
+
+  /* 波形 */
+  --wave-idle: color-mix(in srgb, var(--text-3) 62%, transparent);
+  --wave-play: var(--accent);
+  --wave-head: var(--accent-hi);
+  --wave-h: 46px;
+  --wave-glow: drop-shadow(0 0 7px hsl(var(--a-h) var(--a-s) var(--a-l) / .55));
+
+  /* 歌词 */
+  --ly-idle: var(--text-3);
+  --ly-near: var(--text-2);
+  --ly-active: var(--text);
+  --ly-glow: 0 0 26px hsl(var(--a-h) var(--a-s) 70% / .35);
+
+  /* 玻璃 chrome */
+  --chrome-bg: var(--glass);
+  --chrome-blur: 22px;
+  --chrome-line: var(--line);
+
+  /* 控件 */
+  --ctl-size: 44px;
+  --ctl-size-lg: 64px;
+  --ctl-bg: transparent;
+  --ctl-fg: var(--text-2);
+  --ctl-hover-bg: var(--surface-2);
+  --ctl-hover-fg: var(--text);
+  --ctl-active-scale: .93;
+  --focus-ring: 2px solid hsl(var(--a-h) var(--a-s) 70% / .9);
+  --focus-ring-offset: 3px;
+
+  /* 列表 */
+  --row-h: 60px;
+  --row-hover: var(--surface-1);
+  --row-active: var(--accent-wash);
+
+  /* 海报态背景（html[data-poster="on"]）：数值集中在此，base.css 只引用不写字面量。
+     --poster-ink 由各主题给出（暗场=深色基调，素白=宣纸色），a-* 是压暗层各区的等效覆盖度。
+     分区几何与强度见文末「4b. 海报态」；此处只留与主题无关的底色配方。 */
+  --poster-dim-k: .26;      /* 海报态亮度：brightness(1 - --art-dim * k)，远弱于氛围态的 .45 */
+  --poster-saturate: 1.06;  /* 氛围态为 1.25，海报态只轻微加饱和 */
+  --poster-mesh-op: .12;    /* 强调色光斑：氛围态 .55，海报态须让位给画面本身 */
+  --poster-veil-op: .46;    /* 原 --scrim 在海报态保留的强度，与分区压暗层叠加 */
+}
+html[data-theme="linen"] {
+  --halo-color: hsl(var(--a-h) var(--a-s) 30% / .8);
+  --halo-glow: 0 0 0 1px hsl(var(--a-h) var(--a-s) 30% / .28),
+               0 0 26px hsl(var(--a-h) var(--a-s) 40% / .20);
+  --ly-glow: 0 0 18px hsl(var(--a-h) var(--a-s) 40% / .18);
+}
+
+/* ---------- 4b. 海报态：分区压暗层 + 次要文字提亮 ----------
+   几何令牌是渐变停靠点（% 相对压暗层自身），--poster-a-* 是各区等效 alpha。
+   宽屏双栏：文字集中在右列（x≥46%）与底部（y≥66%），故右列 + 底部 + 顶栏实压、唱片主体通透；
+   ≤1080 单栏堆叠后文字铺满中下部，右侧横向渐变失效，改为顶栏条带 + 底部大平台。
+   选择器层级约定：默认值在 :root，主题差异在 html[data-theme]，断点差异在
+   html[data-poster]（与主题块同权重且更靠后，可覆写主题值）。 */
+:root {
+  /* 分区几何 */
+  --poster-vig-size: 126% 108%;   /* 暗角焦点 = 唱片中心，宽屏唱片在左栏 */
+  --poster-vig-x: 23%;
+  --poster-vig-y: 37%;
+  --poster-vig-in: 36%;
+  --poster-side-in: 30%;          /* 右列：渐入 → 实压 */
+  --poster-side-flat: 46%;
+  --poster-top-flat: 7%;          /* 顶栏条带：品牌名 + 视图切换 */
+  --poster-top-out: 18%;
+  --poster-bottom-flat: 34%;      /* 自底部起算，34% ⇔ y66% 以下实压 */
+  --poster-bottom-out: 58%;
+  --poster-center-in: 22%;        /* 全屏歌词中带（data-view="lyrics" 才出现） */
+  --poster-center-flat: 40% 84%;
+  --poster-center-out: 96%;
+  /* 分区强度 */
+  --poster-a-vig: .5;
+  --poster-a-side: .86;
+  --poster-a-top: .84;
+  --poster-a-bottom: .88;
+  --poster-a-center: .84;
+  /* 次要文字提亮档 --poster-text-2/-3 由各主题块给出（与 --text 同色系）；
+     --ly-idle / --ctl-fg 都是 var(--text-2/3)，覆写后自动跟随 */
+  --poster-accent-text: hsl(var(--a-h) var(--a-s) 86%);
+  --poster-accent-wash: hsl(var(--a-h) var(--a-s) var(--a-l) / .1);
+  /* 控件底片：海报态的半透明白玻璃（surface-*）会把次要文字顶穿，换成墨色/纸色实底 */
+  --poster-plate: rgb(var(--poster-ink) / .74);
+  --poster-plate-line: rgb(var(--poster-ink) / .55);
+  --poster-text-shadow: 0 1px 2px rgb(var(--poster-ink) / .8), 0 0 12px rgb(var(--poster-ink) / .45);
+}
+html[data-poster="on"] {
+  --text-2: var(--poster-text-2);
+  --text-3: var(--poster-text-3);
+  --accent-text: var(--poster-accent-text);
+}
+html[data-theme="linen"] {
+  /* 宣纸薄纱要更实，深色次要文字才有 4.5:1；强调色文本反向压深、阴影改走浅色托底 */
+  --poster-accent-text: hsl(var(--a-h) var(--a-s) 20%);
+  --poster-accent-wash: hsl(var(--a-h) var(--a-s) 27% / .08);
+  --poster-plate: rgb(var(--poster-ink) / .84);
+  --poster-plate-line: rgb(var(--poster-ink) / .5);
+  --poster-a-vig: .56;
+  --poster-a-top: .88;
+  --poster-a-bottom: .9;
+  --poster-a-center: .88;
+  --poster-text-shadow: 0 1px 2px rgb(var(--poster-ink) / .5), 0 0 12px rgb(var(--poster-ink) / .22);
+}
+@media (max-width: 1080px) {
+  html[data-poster] {
+    --poster-a-side: 0;
+    --poster-vig-x: 50%;
+    --poster-vig-y: 26%;
+    --poster-top-flat: 8%;
+    --poster-top-out: 20%;
+    --poster-a-top: .86;
+    --poster-bottom-flat: 46%;    /* y54% 以下 */
+    --poster-bottom-out: 56%;
+    --poster-center-in: 16%;
+    --poster-center-flat: 30% 92%;
+    --poster-center-out: 99%;
+  }
+}
+@media (max-width: 720px) {
+  html[data-poster] {
+    --poster-bottom-flat: 60%;    /* y40% 以下：规格芯片已随单栏上移 */
+    --poster-bottom-out: 68%;
+    --poster-a-bottom: .9;
+    --poster-a-vig: .44;
+  }
+}
+@media (max-width: 420px) {
+  html[data-poster] {
+    --poster-bottom-flat: 52%;    /* y48% 以下 */
+    --poster-bottom-out: 60%;
+    --poster-a-top: .9;
+  }
+}
+
+/* ---------- 5. 用户可调开关（由设置面板写入） ---------- */
+html[data-fx="off"] {
+  --chrome-blur: 0px;
+  /* 关特效时的兜底虚化：播放器页由 store 写内联 --art-blur（内联优先），
+     这条只在没有内联值时生效（如规范板），故保持氛围观感而非海报观感。 */
+  --art-blur: 40px;
+  --accent-glow: none;
+  --accent-glow-lg: none;
+  --wave-glow: none;
+  --halo-glow: 0 0 0 1px var(--halo-color);
+}
+html[data-density="compact"] { --row-h: 50px; --sp-6: 18px; --sp-8: 24px; }
+html[data-density="roomy"]   { --row-h: 70px; --sp-6: 28px; --sp-8: 40px; }
+
+/* ---------- 6. 无障碍：尊重系统动效偏好 ---------- */
+@media (prefers-reduced-motion: reduce) {
+  :root { --d-fast: 1ms; --d-base: 1ms; --d-slow: 1ms; }
+  *, *::before, *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+html[data-motion="off"] *,
+html[data-motion="off"] *::before,
+html[data-motion="off"] *::after {
+  animation-duration: 1ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 1ms !important;
+}

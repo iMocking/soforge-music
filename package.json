@@ -1,0 +1,32 @@
+{
+  "name": "soforge-music",
+  "version": "1.0.0",
+  "private": true,
+  "description": "SoForge Music — Hi-Res 音乐播放器高保真设计稿的 React 实现（npm workspaces monorepo）",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "npm run dev -w @soforge/web",
+    "start": "npm run dev -w @soforge/web",
+    "build": "npm run build -w @soforge/web",
+    "preview": "npm run preview -w @soforge/web",
+    "lint": "npm run lint -w @soforge/web",
+    "typecheck": "npm run typecheck -w @soforge/web",
+    "test": "npm run test -w @soforge/web",
+    "dev:web": "npm run dev -w @soforge/web",
+    "dev:desktop": "npm run dev -w @soforge/desktop",
+    "dev:admin": "npm run dev -w @soforge/admin",
+    "start:web": "npm run dev -w @soforge/web",
+    "build:web": "npm run build -w @soforge/web",
+    "preview:web": "npm run preview -w @soforge/web",
+    "lint:web": "npm run lint -w @soforge/web",
+    "typecheck:web": "npm run typecheck -w @soforge/web",
+    "test:web": "npm run test -w @soforge/web",
+    "gen:audio": "npm run gen:audio -w @soforge/web"
+  }
+}

@@ -1,0 +1,483 @@
+/* ==========================================================================
+   SOFORGE MUSIC · Base — reset / typography / shell / controls
+   ========================================================================== */
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body { height: 100%; }
+
+/* ---------- 真实电平（--lvl-*） ----------
+   由 hooks/useAudioLevels 的单一 rAF 循环每帧写到 <html>，值域 0..1：
+   rms 总能量、low≈20–160Hz、mid≈160–2k、high≈2k–8k、beat 拍点包络（拍点瞬间 1）。
+   这里的初值是「安静但在播」的中性态：第一帧之前、以及 motion/fx 关闭被冻结时，
+   界面保持可读而不是把均衡器压成一条线。音频本身不受这些变量影响。 */
+:root {
+  --lvl-rms: 0.32;
+  --lvl-low: 0.4;
+  --lvl-mid: 0.3;
+  --lvl-high: 0.22;
+  --lvl-beat: 0;
+}
+
+/* 声音出口：不占版面但留在 DOM 里（#soAudio），验收脚本与控制台都能读到 */
+.so-audio { display: none; }
+/* 外壳是定高不滚动的，用 dvh 避开移动端地址栏收缩造成的裁切 */
+@supports (height: 100dvh) {
+  html, body { height: 100dvh; }
+}
+body {
+  margin: 0;
+  font-family: var(--f-body);
+  font-size: var(--fs-14);
+  line-height: 1.6;
+  color: var(--text);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  overflow: hidden;
+}
+h1, h2, h3, h4, p, figure, ul, ol { margin: 0; }
+ul, ol { padding: 0; list-style: none; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+a { color: inherit; text-decoration: none; }
+img, svg { display: block; max-width: 100%; }
+input[type="range"] { accent-color: var(--accent); }
+
+:focus { outline: none; }
+:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+  border-radius: var(--r-xs);
+}
+.skip-link {
+  position: absolute; left: var(--sp-4); top: -60px; z-index: 100;
+  padding: var(--sp-2) var(--sp-4); border-radius: var(--r-sm);
+  background: var(--accent); color: var(--on-accent);
+  font-weight: 600; transition: top var(--d-base) var(--ease-out);
+}
+.skip-link:focus-visible { top: var(--sp-4); }
+
+/* ---------- 沉浸背景层 ---------- */
+.stage { position: fixed; inset: 0; overflow: hidden; background: var(--bg); }
+.stage__art, .stage__art2 {
+  position: absolute; inset: -14%;
+  background-size: cover; background-position: center;
+  filter: blur(var(--art-blur)) saturate(1.25) brightness(calc(1 - var(--art-dim) * .45));
+  transform: scale(1.1);
+  opacity: 0; transition: opacity 900ms var(--ease-soft);
+  will-change: opacity;
+}
+.stage__art.is-on { opacity: 1; }
+.stage__art2.is-on { opacity: 1; }
+.stage__scrim { position: absolute; inset: 0; background: var(--scrim); }
+.stage__mesh {
+  position: absolute; inset: 0; opacity: .55; mix-blend-mode: screen;
+  background:
+    radial-gradient(58% 44% at 16% 26%, hsl(var(--a-h) var(--a-s) 52% / .30), transparent 62%),
+    radial-gradient(48% 40% at 84% 18%, hsl(var(--b-h) var(--b-s) 56% / .26), transparent 60%),
+    radial-gradient(70% 50% at 60% 96%, hsl(var(--a-h) var(--a-s) 40% / .22), transparent 66%);
+}
+html[data-theme="linen"] .stage__mesh { mix-blend-mode: multiply; opacity: .3; }
+.stage__grain {
+  position: absolute; inset: 0; pointer-events: none; opacity: var(--grain-op);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+html[data-fx="off"] .stage__grain { display: none; }
+
+/* ---------- 海报态（html[data-poster="on"]）：满版清晰封面 + 分区压暗 ----------
+   轴由 usePlayerTheme 按虚化阈值写入；off 态完全保持原有氛围虚化观感。
+   压暗层四层渐变的几何与强度全部走 --poster-* 令牌（见 tokens.css 4b），此处不写字面量。
+   非海报态用 display:none 让压暗层彻底退出绘制与合成（blur=64 时不再白白叠四层渐变），
+   淡入淡出靠 transition: display allow-discrete + @starting-style（Chrome 117+）。 */
+.stage__poster-scrim {
+  position: absolute; inset: 0; pointer-events: none;
+  display: none; opacity: 0;
+  transition: opacity var(--d-slow) var(--ease-soft), display var(--d-slow) allow-discrete;
+  background:
+    /* 暗角：以唱片为焦点，中心通透、四角收暗 */
+    radial-gradient(var(--poster-vig-size) at var(--poster-vig-x) var(--poster-vig-y),
+      transparent var(--poster-vig-in), rgb(var(--poster-ink) / var(--poster-a-vig)) 100%),
+    /* 右侧信息 / 歌词列（宽屏双栏） */
+    linear-gradient(90deg, transparent var(--poster-side-in),
+      rgb(var(--poster-ink) / var(--poster-a-side)) var(--poster-side-flat)),
+    /* 顶栏条带：品牌名与视图切换 */
+    linear-gradient(180deg, rgb(var(--poster-ink) / var(--poster-a-top)) 0 var(--poster-top-flat),
+      transparent var(--poster-top-out)),
+    /* 底部：规格行、波形音浪带与控制条 */
+    linear-gradient(0deg, rgb(var(--poster-ink) / var(--poster-a-bottom)) 0 var(--poster-bottom-flat),
+      transparent var(--poster-bottom-out));
+}
+html[data-poster="on"] .stage__poster-scrim { display: block; opacity: 1; }
+@starting-style {
+  html[data-poster="on"] .stage__poster-scrim { opacity: 0; }
+}
+/* 全屏歌词视图：唱片隐藏、歌词横贯中部，追加一条中带压暗（同一层，不新增绘制元素） */
+.stage__poster-scrim::before {
+  content: ""; position: absolute; inset: 0; opacity: 0;
+  transition: opacity var(--d-slow) var(--ease-soft);
+  background: linear-gradient(180deg, transparent var(--poster-center-in),
+    rgb(var(--poster-ink) / var(--poster-a-center)) var(--poster-center-flat),
+    transparent var(--poster-center-out));
+}
+html[data-poster="on"][data-view="lyrics"] .stage__poster-scrim::before { opacity: 1; }
+/* 海报态只轻微压暗与加饱和，封面细节要能看清 */
+html[data-poster="on"] .stage__art,
+html[data-poster="on"] .stage__art2 {
+  filter: blur(var(--art-blur))
+          saturate(var(--poster-saturate))
+          brightness(calc(1 - var(--art-dim) * var(--poster-dim-k)));
+}
+html[data-poster="on"] .stage__mesh { opacity: var(--poster-mesh-op); }
+html[data-poster="on"] .stage__scrim { opacity: var(--poster-veil-op); }
+
+/* 海报态控件底片：分段器与徽标在氛围态是半透明玻璃，海报态封面亮度会顶穿文字，
+   换成墨色/纸色实底（--poster-plate），强调色洗色降到 --poster-accent-wash */
+html[data-poster="on"] .segmented,
+html[data-poster="on"] .chip {
+  background: var(--poster-plate);
+  border-color: var(--poster-plate-line);
+}
+html[data-poster="on"] .segmented__btn[aria-selected="true"] {
+  background: var(--surface-3), var(--poster-plate);
+}
+html[data-poster="on"] .chip--lossless {
+  background: var(--poster-accent-wash), var(--poster-plate);
+}
+
+/* 主控制键同理：氛围态的 --surface-1 玻璃在清晰封面前太薄，实底后图标与描边才立得住 */
+html[data-poster="on"] .play-btn { background: var(--poster-plate); }
+
+/* 海报态次要文字：极轻投影托底（主歌词行的 --ly-glow 原样保留，不在此处覆写） */
+html[data-poster="on"] .np__artist,
+html[data-poster="on"] .np__eyebrow,
+html[data-poster="on"] .np__album,
+html[data-poster="on"] .chip,
+html[data-poster="on"] .link-btn,
+html[data-poster="on"] .wave__times,
+html[data-poster="on"] .lyrics__inner .ly-line--full:not([data-state="active"]) {
+  text-shadow: var(--poster-text-shadow);
+}
+
+/* ---------- 应用骨架 ---------- */
+.app {
+  position: relative; z-index: 1; height: 100%;
+  display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr auto;
+}
+
+/* 顶栏 */
+.topbar {
+  display: flex; align-items: center; gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-5);
+  min-height: 64px;
+}
+.brand { display: flex; align-items: center; gap: var(--sp-3); }
+.brand__mark {
+  width: 34px; height: 34px; border-radius: 11px; flex: none;
+  display: grid; place-items: center;
+  background: linear-gradient(150deg, var(--accent), var(--accent-2));
+  color: var(--on-accent); box-shadow: var(--accent-glow);
+}
+.brand__mark svg { width: 19px; height: 19px; }
+.brand__name {
+  font-family: var(--f-display); font-weight: 700; font-size: var(--fs-16);
+  letter-spacing: .02em;
+}
+.brand__sub {
+  font-family: var(--f-mono); font-size: var(--fs-11); letter-spacing: .16em;
+  text-transform: uppercase; color: var(--text-3);
+}
+.topbar__spacer { flex: 1; }
+
+/* 视图分段器 */
+.segmented {
+  display: flex; gap: 2px; padding: 3px;
+  background: var(--surface-1); border: 1px solid var(--line);
+  border-radius: var(--r-full); backdrop-filter: blur(var(--chrome-blur));
+}
+.segmented__btn {
+  display: flex; align-items: center; gap: 6px;
+  padding: 7px 14px; border-radius: var(--r-full);
+  font-size: var(--fs-13); font-weight: 550; color: var(--text-3);
+  transition: color var(--d-fast) var(--ease-out), background var(--d-fast) var(--ease-out);
+}
+.segmented__btn svg { width: 15px; height: 15px; }
+.segmented__btn:hover { color: var(--text-2); }
+.segmented__btn[aria-selected="true"] {
+  background: var(--surface-3); color: var(--text); box-shadow: var(--shadow-1);
+}
+
+/* 图标按钮 */
+.icon-btn {
+  width: var(--ctl-size); height: var(--ctl-size); flex: none;
+  display: grid; place-items: center; border-radius: var(--r-full);
+  color: var(--ctl-fg); background: var(--ctl-bg);
+  transition: color var(--d-fast) var(--ease-out),
+              background var(--d-fast) var(--ease-out),
+              transform var(--d-fast) var(--ease-out);
+}
+.icon-btn svg { width: 20px; height: 20px; }
+.icon-btn:hover { color: var(--ctl-hover-fg); background: var(--ctl-hover-bg); }
+.icon-btn:active { transform: scale(var(--ctl-active-scale)); }
+.icon-btn.is-on { color: var(--accent-text); background: var(--accent-wash); }
+.icon-btn--sm { width: 34px; height: 34px; }
+.icon-btn--sm svg { width: 16px; height: 16px; }
+.icon-btn--ghost { border: 1px solid var(--line); }
+.icon-btn[disabled] { opacity: .38; cursor: not-allowed; }
+
+/* 文本按钮 / 主按钮 */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-2);
+  height: 40px; padding: 0 var(--sp-5); border-radius: var(--r-full);
+  font-size: var(--fs-13); font-weight: 600; letter-spacing: .01em; white-space: nowrap;
+  transition: background var(--d-fast) var(--ease-out),
+              color var(--d-fast) var(--ease-out),
+              transform var(--d-fast) var(--ease-out),
+              box-shadow var(--d-fast) var(--ease-out);
+}
+.btn svg { width: 16px; height: 16px; }
+.btn--primary { background: var(--accent); color: var(--on-accent); box-shadow: var(--accent-glow); }
+.btn--primary:hover { background: var(--accent-hi); }
+.btn--primary:active { transform: scale(.97); }
+.btn--ghost { border: 1px solid var(--line-strong); color: var(--text-2); }
+.btn--ghost:hover { background: var(--surface-2); color: var(--text); }
+.btn--quiet { color: var(--text-3); }
+.btn--quiet:hover { color: var(--text); background: var(--surface-1); }
+.btn--block { width: 100%; }
+
+/* 徽标 / 技术读数 */
+.chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 22px; padding: 0 8px; border-radius: var(--r-xs);
+  font-family: var(--f-mono); font-size: 10.5px; font-weight: 500;
+  letter-spacing: .06em; text-transform: uppercase;
+  border: 1px solid var(--line); color: var(--text-2);
+  background: var(--surface-1);
+}
+.chip--lossless { color: var(--accent-text); border-color: var(--accent-line); background: var(--accent-wash); }
+.chip--dot::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+/* 署名芯片（NowView 的「via Audius」回链）：只有手型与下划线这点差异，
+   颜色继续吃 .chip / .chip--lossless，不新增 token；焦点环由全局 :focus-visible 负责。
+   下划线用 currentColor（不换成 --line 之类），免得次要文本色上叠一层更浅的线反而看不清。 */
+a.chip { cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+a.chip:hover { color: var(--text); border-color: var(--line-strong); }
+
+.spec-line {
+  display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap;
+  font-family: var(--f-mono); font-size: var(--fs-12); color: var(--text-3);
+  letter-spacing: .04em;
+}
+.spec-line .sep { opacity: .45; }
+
+/* 开关 */
+.switch { display: inline-flex; align-items: center; gap: var(--sp-2); cursor: pointer; }
+.switch__track {
+  position: relative; width: 38px; height: 21px; flex: none;
+  border-radius: var(--r-full); background: var(--surface-3);
+  border: 1px solid var(--line);
+  transition: background var(--d-base) var(--ease-out);
+}
+.switch__thumb {
+  position: absolute; top: 2px; left: 2px; width: 15px; height: 15px;
+  border-radius: 50%; background: var(--text-2);
+  transition: transform var(--d-base) var(--ease-out), background var(--d-base) var(--ease-out);
+}
+.switch[aria-checked="true"] .switch__track { background: var(--accent-wash); border-color: var(--accent-line); }
+.switch[aria-checked="true"] .switch__thumb { transform: translateX(17px); background: var(--accent); }
+.switch__label { font-size: var(--fs-13); color: var(--text-2); }
+
+/* 滑杆 */
+.slider {
+  --p: 50%;
+  position: relative; height: 22px; display: flex; align-items: center;
+  cursor: pointer; touch-action: none;
+}
+.slider__rail {
+  position: relative; width: 100%; height: 4px; border-radius: var(--r-full);
+  background: var(--surface-3); overflow: hidden;
+}
+.slider__fill {
+  position: absolute; inset: 0 auto 0 0; width: var(--p);
+  background: var(--accent); border-radius: var(--r-full);
+}
+.slider__knob {
+  position: absolute; left: var(--p); top: 50%;
+  width: 13px; height: 13px; margin: -6.5px 0 0 -6.5px;
+  border-radius: 50%; background: var(--text);
+  box-shadow: var(--shadow-1); opacity: 0;
+  transition: opacity var(--d-fast) var(--ease-out), transform var(--d-fast) var(--ease-out);
+}
+.slider:hover .slider__knob, .slider:focus-visible .slider__knob { opacity: 1; }
+.slider:active .slider__knob { transform: scale(1.18); }
+
+/* 面板 / 抽屉 */
+.sheet {
+  position: fixed; z-index: 40; top: 0; right: 0; bottom: 0;
+  width: min(400px, 92vw);
+  background: var(--glass-strong);
+  backdrop-filter: blur(28px) saturate(1.4);
+  border-left: 1px solid var(--line);
+  box-shadow: var(--shadow-3);
+  transform: translateX(102%);
+  visibility: hidden;
+  /* 入场时 visibility 立即切换，保证打开后立刻可聚焦；离场时延后到滑出动画结束再隐藏。 */
+  transition: transform var(--d-slow) var(--ease-soft), visibility 0s linear var(--d-slow);
+  display: flex; flex-direction: column;
+}
+/* 关闭态必须退出 Tab 序列，否则抽屉里十几个可聚焦控件在屏外仍可被 Tab 命中。 */
+.sheet.is-open {
+  transform: translateX(0);
+  visibility: visible;
+  transition: transform var(--d-slow) var(--ease-soft), visibility 0s linear 0s;
+}
+.sheet__head {
+  display: flex; align-items: center; gap: var(--sp-3);
+  padding: var(--sp-5) var(--sp-5) var(--sp-3);
+}
+.sheet__title { font-family: var(--f-display); font-size: var(--fs-18); font-weight: 650; }
+.sheet__body { flex: 1; overflow-y: auto; padding: 0 var(--sp-5) var(--sp-6); }
+.sheet__group { margin-bottom: var(--sp-6); }
+.sheet__legend {
+  font-family: var(--f-mono); font-size: var(--fs-11); letter-spacing: .14em;
+  text-transform: uppercase; color: var(--text-3); margin-bottom: var(--sp-3);
+}
+.backdrop {
+  position: fixed; inset: 0; z-index: 35; background: rgba(0,0,0,.55);
+  opacity: 0; pointer-events: none; transition: opacity var(--d-base) var(--ease-out);
+}
+.backdrop.is-open { opacity: 1; pointer-events: auto; }
+html[data-theme="linen"] .backdrop { background: rgba(40,34,24,.32); }
+
+/* ---------- 封面降级占位（components/Cover.tsx） ----------
+   远端 artwork 缺席或加载失败时顶上同一块盒。三条硬要求：
+   ① 脱流绝对定位（inset: 0）：占位不进内流，.row__num / .row__eq 等同层内容的位置与
+      「后端压根没给 artwork」时逐字一致 ⇒ 加载成功 ↔ 失败之间不产生布局跳动，
+      也不会让这块 46px 的盒把行撑高（塌陷与跳动是两个相反的失误）；
+   ② 父盒得是包含块：.row__thumb / .card__art / .disc__spin 本来就是定位元素，
+      .minibar__art 与 .lyrics__cover 在 player.css 里补了 position: relative；
+   ③ pointer-events: none：占位层不许吃掉行尾播放键与整行的点击。
+   色相渐变由 Cover 以 inline style 给出（hueOf 派生，同曲目恒定），这里只兜底色与盒模型，
+   所以无 CSS 参与的环境（jsdom）里结构断言照样成立。 */
+.cover__ph {
+  position: absolute; inset: 0; display: block;
+  background-color: var(--surface-2); pointer-events: none;
+}
+
+/* 列表行 */
+.row {
+  display: grid; grid-template-columns: 46px minmax(0,1fr) auto;
+  align-items: center; gap: var(--sp-3);
+  min-height: var(--row-h); padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-md); position: relative;
+  transition: background var(--d-fast) var(--ease-out);
+}
+.row:hover { background: var(--row-hover); }
+.row__thumb {
+  width: 46px; height: 46px; border-radius: var(--r-sm); overflow: hidden;
+  background: var(--surface-2); box-shadow: var(--shadow-1); position: relative;
+}
+.row__thumb img { width: 100%; height: 100%; object-fit: cover; }
+.row__main { min-width: 0; }
+.row__title {
+  font-size: var(--fs-14); font-weight: 550; color: var(--text);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.row__meta {
+  font-size: var(--fs-12); color: var(--text-3);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.row__side { display: flex; align-items: center; gap: var(--sp-2); }
+.row__num {
+  font-family: var(--f-mono); font-size: var(--fs-12); color: var(--text-3);
+  width: 22px; text-align: center;
+}
+.row.is-playing .row__title { color: var(--accent-text); }
+/* 正在播放行随拍脉动：描边宽度与封面微缩放吃 --lvl-beat，一眼看出「是这一首在出声」 */
+.row.is-playing .row__thumb {
+  box-shadow: var(--shadow-1), 0 0 0 calc(1px + var(--lvl-beat) * 1.6px) var(--accent-line);
+}
+.row.is-playing .row__thumb img { transform: scale(calc(1 + var(--lvl-beat) * .04)); }
+.row__eq { display: none; }
+.row.is-playing .row__num { display: none; }
+.row.is-playing .row__eq { display: flex; }
+.row .row__dur { font-family: var(--f-mono); font-size: var(--fs-12); color: var(--text-3); }
+.row:hover .row__num { visibility: hidden; }
+.row:hover .row__play { opacity: 1; }
+.row__play {
+  position: absolute; left: 12px; opacity: 0; transition: opacity var(--d-fast) var(--ease-out);
+  width: 22px; height: 22px; display: grid; place-items: center; color: var(--text);
+}
+.row__play svg { width: 15px; height: 15px; }
+
+/* 均衡器微动效：三根条分别吃真实电平的低/中/高段（Dock 与队列行共用）。
+   原先是固定 @keyframes eq——与音频内容毫无关系，接上真实播放后改成电平驱动；
+   motion/fx 关闭时 useAudioLevels 把 --lvl-* 冻成中性值，这里自然就是静态回退。 */
+.eq { display: inline-flex; align-items: flex-end; gap: 2px; height: 14px; width: 16px; }
+.eq i {
+  display: block; width: 3px; border-radius: 1px; background: var(--accent);
+  transform-origin: bottom;
+  transition: transform 90ms linear;
+}
+.eq i:nth-child(1) { height: 40%; transform: scaleY(calc(.26 + var(--lvl-low) * .74)); }
+.eq i:nth-child(2) { height: 90%; transform: scaleY(calc(.26 + var(--lvl-mid) * .74)); }
+.eq i:nth-child(3) { height: 55%; transform: scaleY(calc(.26 + var(--lvl-high) * .74)); }
+
+/* 空 / 载入态 */
+.empty {
+  display: grid; place-items: center; gap: var(--sp-3);
+  padding: var(--sp-16) var(--sp-5); text-align: center; color: var(--text-3);
+}
+.empty svg { width: 34px; height: 34px; opacity: .5; }
+.skeleton {
+  border-radius: var(--r-sm);
+  background: linear-gradient(90deg, var(--surface-1) 25%, var(--surface-2) 50%, var(--surface-1) 75%);
+  background-size: 200% 100%; animation: shim 1.4s linear infinite;
+}
+@keyframes shim { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+
+/* 提示条 */
+.toast-wrap {
+  position: fixed; z-index: 60; left: 50%; bottom: 132px; transform: translateX(-50%);
+  display: flex; flex-direction: column; gap: var(--sp-2); align-items: center;
+  pointer-events: none;
+}
+.toast {
+  display: flex; align-items: center; gap: var(--sp-2);
+  padding: 10px var(--sp-4); border-radius: var(--r-full);
+  background: var(--glass-strong); border: 1px solid var(--line);
+  backdrop-filter: blur(18px); box-shadow: var(--shadow-2);
+  font-size: var(--fs-13); color: var(--text);
+  animation: toast-in var(--d-slow) var(--ease-out);
+}
+.toast svg { width: 16px; height: 16px; color: var(--accent-text); }
+@keyframes toast-in { from { opacity: 0; transform: translateY(12px) scale(.96); } }
+.toast.is-out { opacity: 0; transform: translateY(8px); transition: all var(--d-base) var(--ease-in); }
+
+/* 滚动条 */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--surface-3); border-radius: var(--r-full); border: 3px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-thumb:hover { background: var(--line-strong); background-clip: content-box; }
+
+.visually-hidden {
+  position: absolute !important; width: 1px; height: 1px; overflow: hidden;
+  clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap;
+}
+
+/* ==========================================================================
+   hidden 的全局兜底 —— 必须留在文件末尾，两件事都靠这个位置
+   --------------------------------------------------------------------------
+   坑在于「作者侧 display 会吃掉 hidden」：UA 样式表那条 `[hidden]{display:none}`
+   权重只有 (0,1,0)，和本仓库任何一条类规则打平，于是比的是出处顺序——作者表永远在后面。
+   所以 `.chip{display:inline-flex}` 一压，写了 `hidden={!hiRes}` 的 #npHiRes 照样有布局盒、
+   照样上屏。设计稿 8 首演示曲全是真 24bit，徽标本就该亮，这个洞从不露头；接上真实音源
+   （桥接层把远端 spec.bits 钉在 16）之后，每一首远端曲目都会亮一枚假 Hi-Res。
+   既有补丁只打在 `.view`（player.css）与 `.mmini`（移动端）上，属于逐类救火，这里一次性兜住。
+
+   写法取 `[hidden]:not([hidden="until-found"])` + `!important`：
+    - `!important` 抬层叠权重，让 hidden 赢过**后加载**的 player.css / showcase.css，不必和组件规则比顺序；
+    - `:not([hidden="until-found"])` 放过 find-in-page 的原生语义（命中前不占位、命中后自动展开），
+      一刀切 `display:none !important` 会让页内查找永远命不中这类节点；
+    - 放末尾还有一个实打实的好处：jsdom 的 getComputedStyle 只做朴素「后写先赢」层叠、
+      不实现 !important，规则在 `.chip` 之后，回归测试才拿得到盒级证据
+      （见 components/NowView.test.tsx 的 display==='none' 断言）。
+   ========================================================================== */
+[hidden]:not([hidden="until-found"]) { display: none !important; }

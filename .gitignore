@@ -1,0 +1,40 @@
+# dependencies
+node_modules/
+
+# build output
+dist/
+dist-ssr/
+*.tsbuildinfo
+
+# test output
+coverage/
+test-results/
+playwright-report/
+.vitest/
+
+# local env / editor
+*.local
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+*.log
+
+# 本机覆盖配置：端口槽位、127.0.0.1 绑定与个人 SMTP 账号身份都属本机，不进公开历史。
+# 凭据注入走仓库根的 .env（模板 .env.example，SMTP 用 SOFORGE_SMTP_USERNAME/PASSWORD）；
+# 公开基线是 config/config.yaml，键名与 Go 侧 App 结构体一致。
+config/config.local.yaml
+
+# 本地合成的演示音频（t1–t8.mp3 + t1.wav，约 28 MB）：`npm run gen:audio` 可整批重放，
+# 时长与振幅包络都由同一次合成导出；单测不依赖这些文件是否已生成。见 README「真实播放」。
+apps/web/src/assets/audio/

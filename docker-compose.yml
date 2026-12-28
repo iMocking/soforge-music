@@ -1,0 +1,91 @@
+# Soforge Music 后端依赖：PG + Redis + RustFS。
+#
+#   docker compose up -d
+#   cp .env.example .env          # 本机凭据注入，细节见下方
+#   go run ./cmd/api -migrate     # 首次建表；日常启动去掉 -migrate（默认不动库）
+#
+# 三个服务的口令都是「本机开发用」的弱值，且一律只绑 127.0.0.1，不要改成 0.0.0.0
+# 或直接暴露到公网；要部署就换口令并走反代。Go 侧凭据先看真实环境变量，再看仓库根的 .env
+# （config 里的 your_* 占位会被 PlaceholderSecrets 点名告警），填好 .env 就不用每次 export。
+# 只想临时改某一项时用环境变量，它优先于 .env：
+#
+#   export SOFORGE_DB_PASSWORD=soforge_dev_pw
+#   export SOFORGE_REDIS_PASSWORD=redis_dev_pw
+#   export SOFORGE_JWT_SECRET=$(openssl rand -hex 24)
+#   export SOFORGE_S3_ACCESS_KEY=soforge_dev
+#   export SOFORGE_S3_SECRET_KEY=soforge_dev_secret
+#
+# 端口分配：API 监听端口由 cmd/api 读 config/ 的 app.apiport（base 与 config.local.yaml 都写 9000，
+# SOFORGE_API_PORT 想临时换才用它覆盖），所以这里不写死数字。本文件只占 9010/9011 给 RustFS
+# （storage.endpoint 已写成 127.0.0.1:9010），把 9000–9004 整段留给各端服务。
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: soforge-pg
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5432:5432"
+    environment:
+      POSTGRES_USER: soforge
+      POSTGRES_PASSWORD: soforge_dev_pw
+      POSTGRES_DB: soforge_music_db
+      # 容器内固定 UTC：Go 侧 DSN 写了 TimeZone=UTC，库内时间轴要一致。
+      TZ: UTC
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U soforge -d soforge_music_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: soforge-redis
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6379:6379"
+    # 搜索缓存、验证码与限流都存这里；AOF 保证重启后限流计数不清零。
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "redis_dev_pw"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a redis_dev_pw ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  rustfs:
+    image: rustfs/rustfs:latest
+    container_name: soforge-rustfs
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9010:9000" # S3 API
+      - "127.0.0.1:9011:9001" # 控制台 http://127.0.0.1:9011
+    environment:
+      RUSTFS_VOLUMES: /data/rustfs{0..3}
+      RUSTFS_ADDRESS: 0.0.0.0:9000
+      RUSTFS_CONSOLE_ADDRESS: 0.0.0.0:9001
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_ACCESS_KEY: soforge_dev
+      RUSTFS_SECRET_KEY: soforge_dev_secret
+      RUSTFS_OBS_LOGGER_LEVEL: info
+      # 本机开发专用：RustFS 要求 4 个擦除集落在不同物理盘，容器里它们同属一个卷设备，
+      # 启动自检会 FATAL 退出（st_dev 8:48 全等）。生产请挂 4 块独立盘并删掉这行。
+      RUSTFS_UNSAFE_BYPASS_DISK_CHECK: "true"
+    volumes:
+      # 命名卷由镜像自己完成属主初始化；若换成 bind mount，Linux 上镜像以
+      # 非 root(10001) 运行，需要先把宿主目录 chown 给该 uid，否则起不来。
+      - rustfs-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9000/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+volumes:
+  pg-data:
+  redis-data:
+  rustfs-data:

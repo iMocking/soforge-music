@@ -1,0 +1,562 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="obsidian" data-accent="moonlight" data-fx="on" data-density="normal">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Soforge Music · 设计规范总览板</title>
+<meta name="description" content="Soforge Music 播放器设计系统的主题、令牌、组件与无障碍规范总览。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles/tokens.css">
+<link rel="stylesheet" href="styles/base.css">
+<link rel="stylesheet" href="styles/player.css">
+<link rel="stylesheet" href="styles/showcase.css">
+</head>
+<body>
+<script src="scripts/sprite.js"></script>
+<div class="stage" aria-hidden="true">
+  <div class="stage__art is-on" style="background-image:url('assets/art/cover-mist.jpg')"></div>
+  <div class="stage__mesh"></div>
+  <div class="stage__scrim"></div>
+  <div class="stage__grain"></div>
+</div>
+
+<div class="board">
+
+  <header class="board__hero">
+    <div>
+      <p class="board__kicker">Design Specification · v1.0 · 2026-12-27</p>
+      <h1 class="board__h1">Soforge Music<br>界面设计规范</h1>
+      <p class="board__lede">
+        一套以「专辑封面驱动环境色」的沉浸式播放器视觉系统。三条主线：
+        <b>光环唱片</b>承载播放状态，<b>声波轨道</b>承载时间控制，<b>逐字歌词</b>承载内容本身。
+        所有颜色、圆角、动效均由语义令牌下发，主题与强调色可正交组合。
+      </p>
+      <div class="board__meta">
+        <span class="chip">6 主题</span>
+        <span class="chip">6 强调色</span>
+        <span class="chip chip--lossless">Hi-Res 语义</span>
+        <span class="chip">WCAG AA 实测</span>
+        <span class="chip">4 视图</span>
+      </div>
+    </div>
+    <div>
+      <a class="btn btn--primary board__back" href="index.html">
+        <svg><use href="#i-play"/></svg><span>打开可交互原型</span>
+      </a>
+      <a class="btn btn--ghost board__back" href="mobile.html">
+        <svg><use href="#i-library"/></svg><span>打开手机端原型</span>
+      </a>
+    </div>
+  </header>
+
+  <!-- 01 主题 -->
+  <section class="sec">
+    <p class="sec__no">01 / THEMES</p>
+    <h2 class="sec__h">主题系统</h2>
+    <p class="sec__d">
+      主题只覆写 semantic 层（背景阶、文本阶、玻璃、描边、阴影、遮罩），组件层不含任何字面色值。
+      深色主题采用「近黑底 + 提亮强调」，浅色主题反向压暗强调并降低光晕，两套都独立校验过对比度。
+      点击卡片即可让本页应用该主题。
+    </p>
+    <div class="grid3" id="themeCards"></div>
+
+    <div class="panel" style="margin-top:var(--sp-6)">
+      <p class="panel__t">强调色 · 与主题正交</p>
+      <div class="accents" id="accentPick" style="gap:var(--sp-4)"></div>
+      <p class="panel__note">
+        强调色以 HSL 三分量声明（<span style="font-family:var(--f-mono)">--a-h / --a-s / --a-l</span>），
+        派生出 <span style="font-family:var(--f-mono)">accent · accent-hi · accent-lo · accent-wash · accent-line · accent-glow</span>。
+        浅色主题下 <span style="font-family:var(--f-mono)">--a-l</span> 被重映射到 40% 明度，因此同一枚色板在两种底色都可用。
+      </p>
+    </div>
+  </section>
+
+  <!-- 02 色彩令牌 -->
+  <section class="sec">
+    <p class="sec__no">02 / COLOR TOKENS</p>
+    <h2 class="sec__h">色彩令牌与实测对比度</h2>
+    <p class="sec__d">
+      下表数值由脚本从当前主题的 computed style 实时读取并用 WCAG 相对亮度公式计算，切换主题后自动重算。
+      正文门槛 4.5:1，大号文本与图形门槛 3:1。
+    </p>
+    <div class="panel" style="padding:0;overflow:hidden">
+      <table class="tt" id="tokenTable">
+        <thead><tr><th>Token</th><th>值</th><th>用途</th><th>对比度</th><th>判定</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 03 排版 -->
+  <section class="sec">
+    <p class="sec__no">03 / TYPOGRAPHY</p>
+    <h2 class="sec__h">排版阶梯</h2>
+    <p class="sec__d">
+      三套字族各司其职：Space Grotesk 承担标题与歌词（几何、有舞台感），Inter 承担正文与控件，
+      JetBrains Mono 承担所有技术读数（码率、采样率、时间码）——等宽保证播放时数字跳动不引起布局位移。
+      中文回落系统黑体，避免为 CJK 引入超大字体文件。
+    </p>
+    <div class="panel">
+      <div class="type-row"><span class="tag">Display / 44 / 700</span>
+        <span style="font-family:var(--f-display);font-size:44px;font-weight:700;letter-spacing:-.02em;line-height:1.1">云海尽处</span></div>
+      <div class="type-row"><span class="tag">Title / 32 / 700</span>
+        <span style="font-family:var(--f-display);font-size:32px;font-weight:700;line-height:1.15">万妖图录 · 原音重制</span></div>
+      <div class="type-row"><span class="tag">Lyric Active / 32</span>
+        <span style="font-family:var(--f-display);font-size:32px;font-weight:700;text-shadow:var(--ly-glow)">我不怕 万妖都睁眼</span></div>
+      <div class="type-row"><span class="tag">Lyric Idle / 20</span>
+        <span style="font-family:var(--f-display);font-size:20px;font-weight:500;color:var(--text-3)">剑穗磨短了三寸</span></div>
+      <div class="type-row"><span class="tag">Body / 16 / 400</span>
+        <span style="font-size:16px;color:var(--text-2)">古琴、二胡与电子低音的混合编制，全专辑 24bit / 96kHz 无损收录。</span></div>
+      <div class="type-row"><span class="tag">Control / 13 / 600</span>
+        <span style="font-size:13px;font-weight:600">无损下载 · 已收藏 · 播放队列</span></div>
+      <div class="type-row"><span class="tag">Mono Spec / 12</span>
+        <span style="font-family:var(--f-mono);font-size:12px;color:var(--text-3);letter-spacing:.04em">FLAC 24 bits · 96kHz · 02:34 / -04:12</span></div>
+      <div class="type-row"><span class="tag">Overline / 11</span>
+        <span style="font-family:var(--f-mono);font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--text-3)">Hi-Res Audio</span></div>
+      <p class="panel__note">行高：标题 1.04–1.15，歌词 1.45，正文 1.6。正文最小 13px，技术读数最小 11px，不使用更小的可读文本。</p>
+    </div>
+  </section>
+
+  <!-- 04 尺度 -->
+  <section class="sec">
+    <p class="sec__no">04 / SCALE</p>
+    <h2 class="sec__h">间距 · 圆角 · 动效</h2>
+    <div class="grid2">
+      <div class="panel">
+        <p class="panel__t">间距 · 4pt 基准</p>
+        <div id="spaceScale"></div>
+      </div>
+      <div class="panel">
+        <p class="panel__t">圆角阶</p>
+        <div class="stack-h" style="margin-bottom:var(--sp-4)">
+          <span style="width:56px;height:56px;border-radius:var(--r-xs);background:var(--accent-wash);border:1px solid var(--accent-line)"></span>
+          <span style="width:56px;height:56px;border-radius:var(--r-sm);background:var(--accent-wash);border:1px solid var(--accent-line)"></span>
+          <span style="width:56px;height:56px;border-radius:var(--r-md);background:var(--accent-wash);border:1px solid var(--accent-line)"></span>
+          <span style="width:56px;height:56px;border-radius:var(--r-lg);background:var(--accent-wash);border:1px solid var(--accent-line)"></span>
+          <span style="width:56px;height:56px;border-radius:var(--r-xl);background:var(--accent-wash);border:1px solid var(--accent-line)"></span>
+          <span style="width:56px;height:56px;border-radius:var(--r-full);background:var(--accent-wash);border:1px solid var(--accent-line)"></span>
+        </div>
+        <p class="panel__note">6px → 10 → 14 → 20 → 28 → full。唱片与波形条使用圆形，卡片 20，浮层 28，胶囊用于控件。</p>
+      </div>
+      <div class="panel">
+        <p class="panel__t">动效时长与缓动</p>
+        <table class="tt">
+          <tbody>
+            <tr><td class="mono">--d-fast 140ms</td><td>按压、hover 反馈</td></tr>
+            <tr><td class="mono">--d-base 220ms</td><td>状态色、背景切换</td></tr>
+            <tr><td class="mono">--d-slow 360ms</td><td>歌词行、抽屉、视图</td></tr>
+            <tr><td class="mono">9s linear</td><td>唱片流光（仅装饰，可关）</td></tr>
+            <tr><td class="mono">ease-out / ease-soft</td><td>进场；退场更短</td></tr>
+          </tbody>
+        </table>
+        <p class="panel__note">只动 transform / opacity，不动宽高与位置，避免波形与歌词引发重排。</p>
+      </div>
+      <div class="panel">
+        <p class="panel__t">层级 (z-index)</p>
+        <table class="tt">
+          <tbody>
+            <tr><td class="mono">0</td><td>stage 背景层</td></tr>
+            <tr><td class="mono">1</td><td>app 内容</td></tr>
+            <tr><td class="mono">35</td><td>backdrop 遮罩</td></tr>
+            <tr><td class="mono">40</td><td>sheet 抽屉</td></tr>
+            <tr><td class="mono">60</td><td>toast 提示</td></tr>
+          </tbody>
+        </table>
+        <p class="panel__note">抽屉遮罩约 55% 黑，浅色主题降为 32% 暖黑，保持前景隔离又不发闷。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 05 组件 -->
+  <section class="sec">
+    <p class="sec__no">05 / COMPONENTS</p>
+    <h2 class="sec__h">组件与状态</h2>
+    <div class="grid2">
+      <div class="panel">
+        <p class="panel__t">按钮</p>
+        <div class="stack-h">
+          <button class="btn btn--primary"><svg><use href="#i-play"/></svg><span>主要操作</span></button>
+          <button class="btn btn--ghost"><svg><use href="#i-download"/></svg><span>次要操作</span></button>
+          <button class="btn btn--quiet">文字操作</button>
+          <button class="btn btn--primary" disabled style="opacity:.4;cursor:not-allowed">禁用</button>
+        </div>
+        <p class="panel__note">每屏仅一个 primary。禁用态同时降透明度、改光标并保留语义 disabled。</p>
+      </div>
+
+      <div class="panel">
+        <p class="panel__t">图标按钮 · 常态 / hover / 激活 / 禁用</p>
+        <div class="stack-h">
+          <button class="icon-btn" aria-label="随机"><svg><use href="#i-shuffle"/></svg></button>
+          <button class="icon-btn is-on" aria-label="循环"><svg><use href="#i-repeat"/></svg></button>
+          <button class="icon-btn" aria-label="队列"><svg><use href="#i-queue"/></svg></button>
+          <button class="icon-btn icon-btn--ghost" aria-label="分享"><svg><use href="#i-share"/></svg></button>
+          <button class="icon-btn" disabled aria-label="不可用"><svg><use href="#i-clock"/></svg></button>
+        </div>
+        <p class="panel__note">44×44 命中区，激活态用「着色 + 淡底」双通道，不单靠颜色区分。</p>
+      </div>
+
+      <div class="panel">
+        <p class="panel__t">主播放键 · 进度环</p>
+        <div class="stack-h">
+          <button class="play-btn is-playing" style="--p:.38" aria-label="暂停">
+            <svg class="ico-play"><use href="#i-play"/></svg>
+            <svg class="ico-pause"><use href="#i-pause"/></svg>
+          </button>
+          <button class="play-btn" style="--p:.72" aria-label="播放">
+            <svg class="ico-play"><use href="#i-play"/></svg>
+            <svg class="ico-pause"><use href="#i-pause"/></svg>
+          </button>
+        </div>
+        <p class="panel__note">外圈 conic-gradient 环即进度，1.5px 描边按钮承载它，避免再加一条独立进度条。</p>
+      </div>
+
+      <div class="panel">
+        <p class="panel__t">技术徽标 chip</p>
+        <div class="stack-h">
+          <span class="chip chip--lossless">FLAC</span>
+          <span class="chip">24 BIT</span>
+          <span class="chip">96 kHz</span>
+          <span class="chip chip--dot">Dolby Atmos</span>
+          <span class="chip">320kbps</span>
+        </div>
+        <p class="panel__note">无损用强调色描边+淡底，普通规格用中性底，扫一眼即可分辨音质档位。</p>
+      </div>
+
+      <div class="panel">
+        <p class="panel__t">开关与滑杆</p>
+        <div class="stack" style="gap:var(--sp-4)">
+          <button class="switch" role="switch" aria-checked="true"><span class="switch__track"><span class="switch__thumb"></span></span><span class="switch__label">歌词显示</span></button>
+          <button class="switch" role="switch" aria-checked="false"><span class="switch__track"><span class="switch__thumb"></span></span><span class="switch__label">写真模式</span></button>
+          <div class="slider" style="--p:62%"><div class="slider__rail"><div class="slider__fill"></div></div><div class="slider__knob"></div></div>
+        </div>
+        <p class="panel__note">滑杆 hover / focus 才显形控制点，拖动时放大；键盘 ←→ 步进 5%，Shift 加速。</p>
+      </div>
+
+      <div class="panel">
+        <p class="panel__t">列表行 · 当前播放 / 悬停</p>
+        <div style="margin:-8px">
+          <div class="row is-playing">
+            <div class="row__thumb"><img src="assets/art/cover-ink.png" alt="">
+              <span class="eq row__eq"><i></i><i></i><i></i></span>
+              <span class="row__num">01</span></div>
+            <div class="row__main"><div class="row__title">云海尽处</div>
+              <div class="row__meta">姜月初 · 万妖图录 · FLAC 24bit</div></div>
+            <div class="row__side"><span class="chip">Hi-Res</span><span class="row__dur">4:12</span></div>
+          </div>
+          <div class="row">
+            <div class="row__thumb"><img src="assets/art/cover-neon.png" alt="">
+              <span class="eq row__eq"><i></i><i></i><i></i></span><span class="row__num">02</span>
+              <button class="row__play"><svg><use href="#i-play"/></svg></button></div>
+            <div class="row__main"><div class="row__title">夜行高速</div>
+              <div class="row__meta">霓虹计划 · 午夜频道 · FLAC 16bit</div></div>
+            <div class="row__side"><span class="row__dur">3:56</span></div>
+          </div>
+        </div>
+        <p class="panel__note">当前行：标题转强调色 + 序号替换为均衡器动效；悬停时序号让位给播放键，减少误触。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 06 签名交互 -->
+  <section class="sec">
+    <p class="sec__no">06 / SIGNATURE MECHANICS</p>
+    <h2 class="sec__h">三个签名元素</h2>
+    <div class="grid3">
+      <div class="panel">
+        <p class="panel__t">① 光环唱片</p>
+        <div style="display:grid;place-items:center;padding:var(--sp-4) 0">
+          <div class="disc-halo" style="width:132px">
+            <div class="disc"><img src="assets/art/cover-mist.jpg" alt=""><span class="disc__grooves"></span><span class="disc__spindle"></span></div>
+          </div>
+        </div>
+        <p class="panel__note">
+          外环 = 品牌化进度提示；conic 流光 = 播放中；暂停时唱片与流光同时定格，唱臂抬起。
+          「写真」开关把圆碟切成 28px 圆角方形封面，隐藏纹路与唱臂，用于不想被拟物打扰的场景。
+        </p>
+      </div>
+      <div class="panel">
+        <p class="panel__t">② 声波轨道 · 两种形态</p>
+        <div class="seg" role="group" aria-label="演示音浪形态" style="margin-bottom:12px">
+          <button id="dwBars" aria-pressed="true">竖条</button>
+          <button id="dwLine" aria-pressed="false">波浪线</button>
+        </div>
+        <div class="wave demo-wave" id="demoWaveBox" data-shape="bars" style="cursor:default">
+          <div class="wave__bars" id="demoWave"></div>
+          <svg class="wave__line" viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
+            <defs><clipPath id="demoClip"><rect x="0" y="0" width="458" height="100"/></clipPath></defs>
+            <g class="wave__breath">
+              <path id="demoPathIdle" class="wave__path wave__path--idle" d=""/>
+              <g clip-path="url(#demoClip)"><path id="demoPathPlay" class="wave__path wave__path--play" d=""/></g>
+            </g>
+            <line class="wave__headbar" x1="458" y1="8" x2="458" y2="92"/>
+            <circle class="wave__head" cx="458" cy="50" r="3.6"/>
+          </svg>
+          <div class="wave__times"><span class="cur">1:53</span><span>-2:18</span></div>
+        </div>
+        <p class="panel__note">
+          振幅来自曲目指纹，因此同一首歌的波形恒定、可作视觉记忆点；两种形态共用同一条包络。
+          已播段用强调色，游标柱轻微放大并带光晕；悬停显示时间气泡，点击/拖拽即 seek。
+          播放时包络整体做 2.4s 呼吸、竖条各自错相摆动，暂停即定格——但横向不滚动，
+          否则「拖到哪儿就是哪儿」的 slider 语义就废了。非播放视图折叠到 26px，信息不丢、密度让位。
+        </p>
+      </div>
+      <div class="panel">
+        <p class="panel__t">③ 逐字歌词</p>
+        <div class="stack" style="gap:10px;padding:var(--sp-2) 0">
+          <p style="font-family:var(--f-display);font-size:15px;color:var(--text-3);opacity:.5">剑穗磨短了三寸</p>
+          <p style="font-family:var(--f-display);font-size:22px;font-weight:700;text-shadow:var(--ly-glow)">
+            <span style="color:var(--accent-text)">我不怕</span> 万妖都睁眼</p>
+          <p style="font-family:var(--f-display);font-size:15px;color:var(--text-3)">只怕回头 无人识我名</p>
+        </div>
+        <p class="panel__note">
+          当前行放大一档 + 光晕，前后行按距离衰减透明度；逐字模式把当前行拆成字符，
+          按行内时间比例推进着色。可切「逐行 / 静态」以关闭高频动画，配合减少动效开关。
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 07 响应式 -->
+  <section class="sec">
+    <p class="sec__no">07 / RESPONSIVE</p>
+    <h2 class="sec__h">断点与布局塌缩</h2>
+    <div class="frames">
+      <div class="frame">
+        <div class="frame__bar"><b>Desktop ≥ 1080</b><span class="frame__w">2 栏</span></div>
+        <div class="frame__box"><div style="height:26px"></div><div style="height:120px"></div><div style="height:16px"></div><div style="height:34px"></div></div>
+        <p class="panel__note">唱片 42% + 歌词列并排；波形 46px；音量与音质徽标全显示。</p>
+      </div>
+      <div class="frame">
+        <div class="frame__bar"><b>Tablet 720–1080</b><span class="frame__w">1 栏</span></div>
+        <div class="frame__box"><div style="height:26px"></div><div style="height:96px"></div><div style="height:60px"></div><div style="height:34px"></div></div>
+        <p class="panel__note">上下堆叠，唱片缩到 min(46vw, 264px)，歌词预览限高 20vh；<span style="font-family:var(--f-mono)">align-content: safe center</span> 保证溢出时顶部仍可达。</p>
+      </div>
+      <div class="frame">
+        <div class="frame__bar"><b>Mobile ≤ 720</b><span class="frame__w">单列</span></div>
+        <div class="frame__box"><div style="height:22px"></div><div style="height:84px"></div><div style="height:24px"></div><div style="height:40px"></div></div>
+        <p class="panel__note">分段器只留图标（但保留 aria-label），品牌只留图形标，隐藏搜索、音量、音质徽标（<span style="font-family:var(--f-mono)">≤900</span> 起）与音浪形态开关，波形 34px，标题降到 24px。</p>
+      </div>
+      <div class="frame">
+        <div class="frame__bar"><b>Compact ≤ 420</b><span class="frame__w">375 校核</span></div>
+        <div class="frame__box"><div style="height:20px"></div><div style="height:76px"></div><div style="height:20px"></div><div style="height:38px"></div></div>
+        <p class="panel__note">快速换肤入口收进设置抽屉，分段器与传输条压缩留白；360 / 375 / 390 / 414 实测零横向溢出（<span style="font-family:var(--f-mono)">scrollWidth == viewport</span>），音浪形态改由抽屉与 <span style="font-family:var(--f-mono)">W</span> 键切换。</p>
+      </div>
+    </div>
+    <p class="sec__d" style="margin-top:var(--sp-6)">
+      外壳用 <span style="font-family:var(--f-mono)">100dvh</span>（<span style="font-family:var(--f-mono)">@supports</span> 回落 <span style="font-family:var(--f-mono)">100%</span>）避开移动端地址栏裁切，
+      <span style="font-family:var(--f-mono)">viewport-fit=cover</span> + <span style="font-family:var(--f-mono)">env(safe-area-inset-*)</span> 让顶栏、传输条与抽屉避开刘海和手势条；
+      列表行高在「紧凑 / 标准 / 宽松」三档间切换，桌面外壳的可点目标均 ≥ 44px。桌面校核下限为 340px（传输轨 min-content 实测值），
+      340 / 360 / 375 / 390 / 414 / 421 / 719 / 721 / 745 / 760 / 900 / 1024 / 1440 在两种音浪形态下均零横向溢出；320px 起仍差 20px，未作支持。
+      手机端机身（<span style="font-family:var(--f-mono)">mobile.html</span>）另跑 320 / 360 / 375 / 390 / 412 / 430 与 844×390 / 740×360 横屏，
+      「收起 / 播放面板 / 外观弹层」三态、两种音浪形态均零横向溢出；命中框逐个量过，唯一窄于 44 的是分页点 44×30（两枚相邻，外扩会互吃命中区），
+      同排另有 44×44 的翻页按钮与上下滑手势兜底。
+    </p>
+  </section>
+
+  <!-- 08 无障碍 -->
+  <section class="sec">
+    <p class="sec__no">08 / ACCESSIBILITY</p>
+    <h2 class="sec__h">无障碍红线</h2>
+    <div class="rule-list">
+      <div class="rule"><span class="yes">✓</span><span>所有纯图标按钮带 <b>aria-label</b>；视图用 <b>role=tablist/tabpanel</b>，抽屉用 <b>role=dialog + aria-modal</b>。</span></div>
+      <div class="rule"><span class="yes">✓</span><span>波形与滑杆暴露 <b>role=slider</b> 与 <b>aria-valuenow / valuetext</b>，键盘可完整 seek 与调音量。</span></div>
+      <div class="rule"><span class="yes">✓</span><span>曲目切换、播放/暂停、收藏结果写入 <b>aria-live=polite</b> 状态区；toast 不抢焦点。</span></div>
+      <div class="rule"><span class="yes">✓</span><span>焦点环 2px 强调色 + 3px offset，浅深两套都可见；提供 skip-link 直达播放区。</span></div>
+      <div class="rule"><span class="yes">✓</span><span>同时响应 <b>prefers-reduced-motion</b> 与手动「减少动画」开关；唱片旋转、流光、均衡器一并定格。</span></div>
+      <div class="rule"><span class="yes">✓</span><span>音质、循环模式等状态除颜色外另有<b>图标/文字</b>通道，不单靠色彩传达。</span></div>
+      <div class="rule"><span class="no">✗</span><span>不做仅 hover 可用的操作；不把关键控件放进嵌套滚动区。</span></div>
+      <div class="rule"><span class="no">✗</span><span>不用 emoji 当图标；不混用不同描边粗细的图标；不在组件里写死 hex。</span></div>
+    </div>
+  </section>
+
+  <!-- 09 未覆盖 -->
+  <section class="sec">
+    <p class="sec__no">09 / SCOPE</p>
+    <h2 class="sec__h">本稿已含 / 未含</h2>
+    <div class="grid2">
+      <div class="panel">
+        <p class="panel__t">已含（可交互）</p>
+        <p class="panel__note" style="margin:0">
+          正在播放、全屏歌词、播放队列、音乐库四个视图；播放/暂停、上下曲、seek、音量与静音、
+          随机、三种循环、收藏、写真开关、歌词开关、按音质排序、主题与强调色、虚化强度、
+          动效与密度、歌词模式、音浪形态（竖条 / 波浪线）、键盘快捷键、状态持久化（localStorage）。
+          另有同套令牌下发的手机端机身：发现 / 乐库 / 队列三页、可拖拽播放面板、封面 ⇄ 歌词竖排、
+          外观弹层、触摸手势与同一批轴。
+        </p>
+      </div>
+      <div class="panel">
+        <p class="panel__t">未含（下一步）</p>
+        <p class="panel__note" style="margin:0">
+          搜索与筛选结果页、歌手/专辑详情页、歌词编辑器、均衡器与音效面板、
+          播放列表管理（新建/重命名/拖拽排序）、下载与存储管理、登录与会员、
+          真实 WebAudio 输出（当前为 rAF 时钟模拟）、桌面端多窗口与系统媒体控制集成；
+          手机端的搜索页与睡眠定时计时（只出提示）、真机滚动手感（<span style="font-family:var(--f-mono)">scroll-snap</span> / 惯性回弹）也未接。
+        </p>
+      </div>
+    </div>
+  </section>
+
+</div>
+
+<script>
+(function () {
+  function $$(s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); }
+  var THEMES = [
+    { id: 'obsidian', name: '墨夜', en: 'Obsidian', use: '默认 · OLED 近黑，冷白光环最贴近原音审美', sw: ['#06070a','#191d26','#3d4552','#8fe3f0'] },
+    { id: 'abyss',    name: '深海', en: 'Abyss',    use: '午夜靛蓝底，适合电子/氛围类内容', sw: ['#070b1a','#141c40','#31427e','#7fb4ff'] },
+    { id: 'ember',    name: '暮山', en: 'Ember',    use: '墨褐 + 琥珀，与国风/水墨封面同调', sw: ['#0d0a07','#241a0f','#4a3520','#ffc27a'] },
+    { id: 'verdant',  name: '苔原', en: 'Verdant',  use: '墨绿底，长时间聆听最省力', sw: ['#06100c','#12281f','#274a3b','#7fe0b4'] },
+    { id: 'plasma',   name: '霓虹', en: 'Plasma',   use: '紫红青，现场感与合成器浪潮', sw: ['#08060f','#20123a','#4a2470','#f0a0ff'] },
+    { id: 'linen',    name: '素白', en: 'Linen',    use: '浅色 · 宣纸墨色，日光环境可用', sw: ['#f4f1ea','#e2dccd','#b8b0a0','#4f4a3d'] }
+  ];
+  var ACCENTS = [
+    { id: 'moonlight', name: '月白', hsl: 'hsl(190 88% 58%)' },
+    { id: 'jade', name: '翡翠', hsl: 'hsl(158 70% 48%)' },
+    { id: 'amber', name: '琥珀', hsl: 'hsl(36 94% 56%)' },
+    { id: 'vermilion', name: '朱砂', hsl: 'hsl(6 88% 60%)' },
+    { id: 'orchid', name: '幽兰', hsl: 'hsl(276 84% 64%)' },
+    { id: 'glacier', name: '冰川', hsl: 'hsl(212 92% 60%)' }
+  ];
+
+  var grid = document.getElementById('themeCards');
+  grid.innerHTML = THEMES.map(function (t) {
+    return '<button class="theme-card" data-t="' + t.id + '">' +
+      '<span class="theme-card__strip">' + t.sw.map(function (c) { return '<i style="background:' + c + '"></i>'; }).join('') + '</span>' +
+      '<span class="theme-card__b"><span class="theme-card__n">' + t.name + '</span> ' +
+      '<span class="theme-card__e">' + t.en + '</span>' +
+      '<span class="theme-card__u">' + t.use + '</span></span></button>';
+  }).join('');
+  grid.addEventListener('click', function (e) {
+    var b = e.target.closest('.theme-card'); if (!b) return;
+    document.documentElement.setAttribute('data-theme', b.dataset.t);
+    $$('.theme-card').forEach(function (x) { x.setAttribute('aria-current', String(x === b)); });
+    measure();
+  });
+
+  var ap = document.getElementById('accentPick');
+  ap.innerHTML = ACCENTS.map(function (c) {
+    return '<button class="accent-dot" data-a="' + c.id + '" title="' + c.name + '" aria-label="强调色 ' + c.name + '" ' +
+      'style="background:radial-gradient(circle at 32% 30%,' + c.hsl + ', color-mix(in srgb,' + c.hsl + ' 45%, #000))"></button>';
+  }).join('');
+  ap.addEventListener('click', function (e) {
+    var b = e.target.closest('.accent-dot'); if (!b) return;
+    document.documentElement.setAttribute('data-accent', b.dataset.a);
+    $$('.accent-dot').forEach(function (x) { x.setAttribute('aria-checked', String(x === b)); });
+    measure();
+  });
+
+  /* 间距刻度 */
+  var steps = [[4,'--sp-1'],[8,'--sp-2'],[12,'--sp-3'],[16,'--sp-4'],[24,'--sp-6'],[32,'--sp-8'],[48,'--sp-12'],[64,'--sp-16']];
+  document.getElementById('spaceScale').innerHTML = steps.map(function (s) {
+    return '<div class="scale-row"><span class="scale-box" style="width:' + s[0] * 3 + 'px"></span>' +
+      '<span style="font-family:var(--f-mono);font-size:12px;color:var(--text-2);width:52px">' + s[0] + 'px</span>' +
+      '<span style="font-family:var(--f-mono);font-size:11px;color:var(--text-3)">' + s[1] + '</span></div>';
+  }).join('');
+
+  /* 演示波形：竖条与波浪线共用同一条包络 */
+  var dw = document.getElementById('demoWave');
+  if (dw) {
+    function frac(x) { return x - Math.floor(x); }
+    var amp = [];
+    for (var i = 0; i < 96; i++) {
+      amp.push(0.22 + 0.78 * Math.abs(Math.sin(i / 9.5) * Math.cos(i / 3.1) * 0.6 + Math.sin(i / 2.3) * 0.4));
+    }
+    var html = '';
+    for (var b = 0; b < amp.length; b++) {
+      var wd = Math.round(1050 + frac(Math.sin(b * 12.9898) * 43758.5453) * 1500);
+      var wdl = -Math.round(frac(Math.sin(b * 4.1357) * 24634.6345) * 2600);
+      html += '<span class="wave__bar' + (b < 44 ? ' is-played' : '') + '" style="height:' + (amp[b] * 100).toFixed(0) +
+              '%;--wd:' + wd + 'ms;--wdl:' + wdl + 'ms"></span>';
+    }
+    dw.innerHTML = html;
+
+    function smooth(pts) {
+      var s = 'M' + pts[0][0].toFixed(1) + ',' + pts[0][1].toFixed(1);
+      for (var q = 0; q < pts.length - 1; q++) {
+        var p0 = pts[q - 1] || pts[q], p1 = pts[q], p2 = pts[q + 1], p3 = pts[q + 2] || p2;
+        s += 'C' + (p1[0] + (p2[0] - p0[0]) / 6).toFixed(1) + ',' + (p1[1] + (p2[1] - p0[1]) / 6).toFixed(1) +
+             ' ' + (p2[0] - (p3[0] - p1[0]) / 6).toFixed(1) + ',' + (p2[1] - (p3[1] - p1[1]) / 6).toFixed(1) +
+             ' ' + p2[0].toFixed(1) + ',' + p2[1].toFixed(1);
+      }
+      return s;
+    }
+    var top = [], bot = [];
+    for (var p = 0; p < amp.length; p++) {
+      var x = p / (amp.length - 1) * 1000, a = 7 + amp[p] * 41;
+      top.push([x, 50 - a]); bot.push([x, 50 + a]);
+    }
+    var dpath = smooth(top) + ' ' + smooth(bot.reverse());
+    document.getElementById('demoPathIdle').setAttribute('d', dpath);
+    document.getElementById('demoPathPlay').setAttribute('d', dpath);
+
+    var box = document.getElementById('demoWaveBox');
+    function shape(mode) {
+      box.dataset.shape = mode;
+      document.getElementById('dwBars').setAttribute('aria-pressed', String(mode === 'bars'));
+      document.getElementById('dwLine').setAttribute('aria-pressed', String(mode === 'line'));
+    }
+    document.getElementById('dwBars').addEventListener('click', function () { shape('bars'); });
+    document.getElementById('dwLine').addEventListener('click', function () { shape('line'); });
+  }
+
+  /* 令牌对比度实测 */
+  function rgbOf(str) {
+    var m = String(str).match(/[\d.]+/g);
+    return m ? [ +m[0], +m[1], +m[2] ] : [0, 0, 0];
+  }
+  function lum(c) {
+    var f = function (v) { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]);
+  }
+  function ratio(a, b) {
+    var l1 = lum(a), l2 = lum(b);
+    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+  }
+  function cs(el, prop) { return getComputedStyle(el).getPropertyValue(prop); }
+  /* 离屏探针：在真实 body 底色上渲染令牌色，避免改写页面自身样式。
+     每次新建元素——复用同一元素并重赋相同的 var() 内联值不会触发重算，会读到旧主题缓存色。 */
+  function colorOf(token) {
+    var p = document.createElement('span');
+    p.style.cssText = 'position:absolute;left:-9999px;top:0;color:var(' + token + ')';
+    document.body.appendChild(p);
+    var c = getComputedStyle(p).color;
+    p.remove();
+    return c;
+  }
+  function measure() {
+    var bg = getComputedStyle(document.body).backgroundColor;
+    var rows = [
+      ['--text',       '标题 / 歌词当前行', 4.5],
+      ['--text-2',     '正文 / 控件文本', 4.5],
+      ['--text-3',     '次要读数（非关键信息）', 3],
+      ['--accent-text','强调文本 / 当前行标题', 4.5],
+      ['--on-accent',  '按钮前景 vs 强调底', 4.5]
+    ];
+    var accentBg = colorOf('--accent');
+    var tb = document.querySelector('#tokenTable tbody');
+    tb.innerHTML = rows.map(function (r) {
+      var isBtn = r[0] === '--on-accent';
+      var fg = colorOf(r[0]);
+      var back = isBtn ? accentBg : bg;
+      var cr = ratio(rgbOf(fg), rgbOf(back));
+      var ok = cr >= r[2];
+      return '<tr><td class="mono">' + r[0] + '</td>' +
+        '<td><span class="sw" style="background:' + fg + '"></span> <span class="mono">' + esc(fg) + '</span></td>' +
+        '<td>' + r[1] + '</td>' +
+        '<td class="mono">' + cr.toFixed(2) + ':1</td>' +
+        '<td class="' + (ok ? 'pass' : 'fail') + '">' + (ok ? 'PASS ≥ ' + r[2] : 'LOW') + '</td></tr>';
+    }).join('') +
+      '<tr><td class="mono">--bg</td><td><span class="sw" style="background:' + esc(bg) + '"></span></td>' +
+      '<td>页面底色</td><td class="mono">—</td><td class="mono">基准</td></tr>' +
+      '<tr><td class="mono">--accent</td><td><span class="sw" style="background:' + esc(accentBg) + '"></span></td>' +
+      '<td>填充控件 / 已播波形</td><td class="mono">' + ratio(rgbOf(accentBg), rgbOf(bg)).toFixed(2) + ':1</td>' +
+      '<td class="' + (ratio(rgbOf(accentBg), rgbOf(bg)) >= 3 ? 'pass' : 'fail') + '">图形 ≥ 3</td></tr>';
+  }
+  function esc(s) { return String(s).replace(/["<>]/g, ''); }
+  measure();
+})();
+</script>
+</body>
+</html>

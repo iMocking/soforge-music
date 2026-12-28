@@ -1,0 +1,120 @@
+app:
+  name: Soforge Music
+  website: https://www.soforge.com
+  apiport: 9000
+  webport: 9001
+  mobileport: 9002
+  adminport: 9003
+  desktopport: 9004
+
+smtp:
+  host: smtp.example.com
+  port: 587
+  username: your_username
+  password: your_password
+  from_email: app@soforge.com
+
+security:
+  jwt_secret: your_jwt_secret_key
+  token_expiration: 3600 # in seconds
+
+database:
+  host: localhost
+  port: 5432
+  username: your_db_username
+  password: your_db_password
+  name: soforge_music_db
+
+redis:
+  host: localhost
+  port: 6379
+  password: your_redis_password
+
+postgres:
+  host: localhost
+  port: 5432
+  username: your_postgres_username
+  password: your_postgres_password
+  database: soforge_music_db
+
+logging:
+  level: INFO
+  file: logs/soforge_music.log  
+
+payment:
+  stripe_api_key: your_stripe_api_key
+  paypal_client_id: your_paypal_client_id
+  paypal_client_secret: your_paypal_client_secret
+
+# ---- 以下为 Go 后端（cmd/api）读取的配置 ----
+# 端口分配：app 段占 9000–9004，apiport=9000 是 API 监听口（apps/web、apps/console 的 dev proxy
+# 都按它对齐）；RustFS 在 docker-compose 里映射到 9010（S3）/9011（控制台），刻意避开 API 那段。
+# 凭据不落这里：本机写仓库根的 .env（模板 .env.example），部署用真实环境变量注入。
+
+storage:
+  endpoint: 127.0.0.1:9010
+  access_key: your_access_key
+  secret_key: your_secret_key
+  bucket: soforge-music
+  region: us-east-1
+  use_ssl: false
+  path_style: true
+  presign_ttl_seconds: 86400
+  # 有 CDN/公网域名时填这里，播放直接 302 到公网地址而不是预签名链接。
+  public_base_url: ""
+
+music:
+  egress:
+    # direct = 国内直连；proxy = 经 HTTP 代理抓海外源（Audius/iTunes 在海外时更快）
+    mode: direct
+    proxy: ""
+    timeout_seconds: 15
+  search:
+    cache_ttl_seconds: 600
+    per_provider_timeout_seconds: 8
+    limit_per_source: 10
+  providers:
+    # 长线主源：Open Music License 允许转存，是唯一能合法入库的零注册全曲源。
+    audius:
+      enabled: true
+      base_url: https://api.audius.co
+      api_key: ""
+      ingestible: true
+      attribution: via Audius (Open Music License)
+    # 演示档：元数据与封面最好，但条款禁止缓存，只能 30 秒试听直连。
+    itunes:
+      enabled: true
+      base_url: https://itunes.apple.com
+      ingestible: false
+      attribution: provided courtesy of iTunes
+    lrclib:
+      enabled: true
+      base_url: https://lrclib.net
+      ingestible: false
+    # 自建 Navidrome/Subsonic 实例是最高质量的一档，默认关；填了凭据再开。
+    subsonic:
+      enabled: false
+      base_url: https://demo.navidrome.org/rest
+      username: ""
+      password: ""
+      ingestible: true
+    # 灰色旁路（Meting-API 容器），默认关且永不入库。
+    meting:
+      enabled: false
+      base_url: http://127.0.0.1:8081/api
+      platform: netease
+      ingestible: false
+
+auth:
+  code_length: 6
+  code_ttl_seconds: 300
+  resend_lock_seconds: 60
+  max_verify_attempts: 5
+  daily_send_limit: 10
+  # 引导管理员名单：新用户落库一律是 listener，而改角色本身要 admin，没有这个列表第一个管理员永远进不去后台。
+  # 上线前填真实邮箱，示例：["ops@soforge.com"]
+  admin_emails: []
+
+# security 块在文件上方，如需 CORS 白名单与限流请在其中补：
+#   allow_origins: ["http://localhost:9001"]
+#   rate_limit: { search_per_minute: 60, stream_per_minute: 300, login_per_hour: 20 }

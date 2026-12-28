@@ -1,0 +1,688 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="obsidian" data-accent="moonlight" data-fx="on" data-density="normal" data-motion="on">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<title>Soforge Music · 播放器界面设计稿</title>
+<meta name="description" content="沉浸式音乐播放器 UI 设计稿 — 可交互原型，支持主题切换、波形进度、歌词同步。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles/tokens.css">
+<link rel="stylesheet" href="styles/base.css">
+<link rel="stylesheet" href="styles/player.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%230b0d12'/%3E%3Ccircle cx='16' cy='16' r='5' fill='%234fd1e0'/%3E%3C/svg%3E">
+</head>
+<body>
+<a class="skip-link" href="#view-now">跳到播放器主区域</a>
+<script src="scripts/sprite.js"></script>
+
+<!-- ===================== 沉浸背景 ===================== -->
+<div class="stage" aria-hidden="true">
+  <div class="stage__art"   id="stageArt"></div>
+  <div class="stage__art2"  id="stageArt2"></div>
+  <div class="stage__mesh"></div>
+  <div class="stage__scrim"></div>
+  <div class="stage__grain"></div>
+</div>
+
+<!-- ===================== 应用 ===================== -->
+<div class="app" id="app">
+
+  <!-- 顶栏 -->
+  <header class="topbar">
+    <button class="icon-btn" id="btnBack" aria-label="返回上一级" title="返回 (Esc)">
+      <svg><use href="#i-chevron-left"/></svg>
+    </button>
+    <div class="brand">
+      <span class="brand__mark" aria-hidden="true"><svg><use href="#i-waveform"/></svg></span>
+      <span>
+        <span class="brand__name">Soforge Music</span><br>
+        <span class="brand__sub">Hi-Res Player</span>
+      </span>
+    </div>
+
+    <div class="topbar__spacer"></div>
+
+    <nav class="segmented" role="tablist" aria-label="视图切换">
+      <button class="segmented__btn" role="tab" aria-selected="true"  data-view="now"     id="tab-now">
+        <svg><use href="#i-disc"/></svg><span>正在播放</span>
+      </button>
+      <button class="segmented__btn" role="tab" aria-selected="false" data-view="lyrics"  id="tab-lyrics">
+        <svg><use href="#i-lyrics"/></svg><span>歌词</span>
+      </button>
+      <button class="segmented__btn" role="tab" aria-selected="false" data-view="queue"   id="tab-queue">
+        <svg><use href="#i-queue"/></svg><span>队列</span>
+      </button>
+      <button class="segmented__btn" role="tab" aria-selected="false" data-view="library" id="tab-library">
+        <svg><use href="#i-library"/></svg><span>音乐库</span>
+      </button>
+    </nav>
+
+    <div class="topbar__spacer"></div>
+
+    <button class="icon-btn" id="btnSearch" aria-label="搜索曲目" title="搜索 (/)">
+      <svg><use href="#i-search"/></svg>
+    </button>
+    <button class="icon-btn" id="btnThemeQuick" aria-label="快速切换主题" title="主题 (T)">
+      <svg><use href="#i-palette"/></svg>
+    </button>
+    <button class="icon-btn" id="btnSettings" aria-label="打开外观设置" title="外观设置">
+      <svg><use href="#i-more"/></svg>
+    </button>
+
+    <!-- 账户入口：未登录 → 登录门禁对话框；已登录 → 账户菜单 -->
+    <div class="acct" id="acctWrap">
+      <button class="icon-btn acct__btn" type="button" id="btnAccount"
+              aria-haspopup="menu" aria-expanded="false" aria-controls="acctMenu"
+              aria-label="登录" title="账户">
+        <span class="avatar avatar--1" id="acctAvatar" aria-hidden="true">
+          <svg id="acctIco"><use href="#i-user"/></svg>
+        </span>
+      </button>
+      <div class="menu acct__menu" id="acctMenu" role="menu" aria-label="账户菜单">
+        <div class="acct__id">
+          <span class="avatar avatar--3" id="menuAvatar" aria-hidden="true"></span>
+          <span class="acct__who">
+            <b class="acct__name" id="menuName">—</b>
+            <span class="spec-line"><span id="menuHandle">—</span><span class="sep">·</span><span id="menuUid">—</span></span>
+            <span class="acct__meta">
+              <span class="badge badge--accent" id="menuPlan"><svg aria-hidden="true"><use href="#i-crown"/></svg><span>—</span></span>
+              <span class="badge badge--count" id="menuUnread" hidden>0</span>
+            </span>
+          </span>
+        </div>
+        <div class="menu__sep"></div>
+        <button class="menu__item" type="button" role="menuitem" data-me="profile">
+          <svg aria-hidden="true"><use href="#i-user"/></svg><span>个人中心</span></button>
+        <button class="menu__item" type="button" role="menuitem" data-me="liked">
+          <svg aria-hidden="true"><use href="#i-heart"/></svg><span>我的收藏</span><span class="menu__val" id="menuLiked">0</span></button>
+        <button class="menu__item" type="button" role="menuitem" data-me="downloads">
+          <svg aria-hidden="true"><use href="#i-download"/></svg><span>下载管理</span><span class="menu__val" id="menuDl">0</span></button>
+        <button class="menu__item" type="button" role="menuitem" data-me="plans">
+          <svg aria-hidden="true"><use href="#i-crown"/></svg><span>会员</span><span class="menu__val" id="menuPlanName">—</span></button>
+        <button class="menu__item" type="button" role="menuitem" data-me="devices">
+          <svg aria-hidden="true"><use href="#i-monitor"/></svg><span>设备</span><span class="menu__val" id="menuDev">0</span></button>
+        <button class="menu__item" type="button" role="menuitem" data-act="look">
+          <svg aria-hidden="true"><use href="#i-palette"/></svg><span>外观</span></button>
+        <div class="menu__sep"></div>
+        <button class="menu__item menu__item--danger" type="button" role="menuitem" data-act="signout">
+          <svg aria-hidden="true"><use href="#i-logout"/></svg><span>退出登录</span></button>
+      </div>
+    </div>
+  </header>
+
+  <!-- 视图区 -->
+  <main id="main">
+
+    <!-- ============ 正在播放 ============ -->
+    <section class="view" id="view-now" role="tabpanel" aria-labelledby="tab-now">
+      <div class="np">
+        <!-- 左：唱片 -->
+        <div class="disc-wrap">
+          <div class="disc-halo">
+            <div class="disc" id="disc">
+              <img id="discArt" src="assets/art/cover-mist.jpg" alt="《云海尽处》专辑封面：雾中山瀑前撑油纸伞的白衣女子">
+              <span class="disc__grooves"></span>
+              <span class="disc__spindle"></span>
+            </div>
+            <div class="tonearm" id="tonearm" aria-hidden="true">
+              <span class="tonearm__pivot"></span>
+              <span class="tonearm__tube"></span>
+              <span class="tonearm__head"></span>
+            </div>
+          </div>
+          <div class="disc-shadow" aria-hidden="true"></div>
+
+          <div class="np__specs">
+            <div class="spec-line" id="specLine">
+              <span>AudioTrack</span><span class="sep">·</span>
+              <span id="specCodec">FLAC 24 bits</span><span class="sep">·</span>
+              <span id="specRate">96kHz</span>
+            </div>
+            <div class="np__tags" id="npTags"></div>
+          </div>
+        </div>
+
+        <!-- 右：曲目信息 + 歌词预览 -->
+        <div class="lyric-preview">
+          <div class="np__title-block">
+            <div class="np__eyebrow">
+              <span id="npIndex">01 / 08</span>
+              <span class="chip chip--lossless chip--dot" id="npHiRes">Hi-Res</span>
+            </div>
+            <h1 class="np__title" id="npTitle">云海尽处</h1>
+            <p class="np__artist">
+              <a href="#" id="npArtist">姜月初</a>
+              <span style="color:var(--text-3)">·</span>
+              <a href="#" style="color:var(--text-3);font-size:var(--fs-14)" id="npAlbum">万妖图录</a>
+            </p>
+            <div class="np__actions">
+              <button class="btn btn--primary" id="btnLike" aria-pressed="true">
+                <svg><use href="#i-heart-fill"/></svg><span id="btnLikeText">已收藏</span>
+              </button>
+              <button class="btn btn--ghost" id="btnDownload">
+                <svg><use href="#i-download"/></svg><span>无损下载</span>
+              </button>
+              <button class="icon-btn icon-btn--ghost" id="btnShare" aria-label="分享当前曲目">
+                <svg><use href="#i-share"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="lyric-preview__list" id="lyPreview" aria-label="歌词预览"></div>
+
+          <div class="np__right-foot">
+            <button class="link-btn" data-goto="lyrics">
+              <svg><use href="#i-lyrics"/></svg><span>全屏歌词</span>
+            </button>
+            <div class="spec-line">
+              <span id="npPlays">1,204万 次播放</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 全屏歌词 ============ -->
+    <section class="view" id="view-lyrics" role="tabpanel" aria-labelledby="tab-lyrics" hidden>
+      <div class="lyrics">
+        <div class="lyrics__head">
+          <div class="lyrics__cover"><img id="lyArt" src="assets/art/cover-mist.jpg" alt=""></div>
+          <div class="lyrics__id">
+            <h3 id="lyTitle">云海尽处</h3>
+            <p id="lyMeta">姜月初 · 万妖图录</p>
+          </div>
+          <div class="topbar__spacer"></div>
+          <span class="chip" id="lyTransLabel">逐字卡拉OK</span>
+        </div>
+        <div class="lyrics__scroller" id="lyScroll">
+          <div class="lyrics__inner" id="lyFull"></div>
+        </div>
+        <p class="lyrics__credit">歌词为设计稿演示用原创文本 · 滚动跟随播放进度</p>
+      </div>
+    </section>
+
+    <!-- ============ 播放队列 ============ -->
+    <section class="view" id="view-queue" role="tabpanel" aria-labelledby="tab-queue" hidden>
+      <div class="queue">
+        <div class="queue__head">
+          <h3>播放队列</h3>
+          <span id="queueCount">8 首 · 31:22</span>
+          <div class="topbar__spacer"></div>
+          <button class="btn btn--quiet" id="btnClearQueue"><svg><use href="#i-trash"/></svg><span>清空</span></button>
+          <button class="btn btn--ghost" id="btnSortQueue"><svg><use href="#i-list"/></svg><span>按音质排序</span></button>
+        </div>
+        <div class="queue__list" id="queueList"></div>
+      </div>
+    </section>
+
+    <!-- ============ 音乐库 ============ -->
+    <section class="view" id="view-library" role="tabpanel" aria-labelledby="tab-library" hidden>
+      <div class="view__scroll library">
+        <div class="library__inner">
+          <section class="hero">
+            <div class="hero__bg"><img src="assets/art/cover-mist.jpg" alt=""></div>
+            <div class="hero__c">
+              <p class="hero__kicker">今日主推 · 每日推荐</p>
+              <h2 class="hero__t">万妖图录 · 原音重制</h2>
+              <p class="hero__d">古琴、二胡与电子低音的混合编制，全专辑 24bit / 96kHz 无损收录。建议佩戴头戴式耳机聆听。</p>
+            </div>
+            <div class="hero__x">
+              <button class="btn btn--primary" id="btnPlayAlbum"><svg><use href="#i-play"/></svg><span>播放专辑</span></button>
+              <button class="icon-btn icon-btn--ghost" aria-label="收藏专辑"><svg><use href="#i-heart"/></svg></button>
+            </div>
+          </section>
+
+          <section class="sect">
+            <div class="sect__head">
+              <h3>最近播放</h3><a href="#" class="more">全部 ›</a>
+            </div>
+            <div class="cards" id="recentCards"></div>
+          </section>
+
+          <section class="sect">
+            <div class="sect__head">
+              <h3>我的歌单</h3><a href="#" class="more">新建 ›</a>
+            </div>
+            <div class="cards" id="plCards"></div>
+          </section>
+
+          <section class="sect">
+            <div class="sect__head">
+              <h3>收藏曲目</h3><span class="chip" id="favCount">3</span>
+            </div>
+            <div id="favList"></div>
+          </section>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 搜索结果（辅助视图，不占播放页签） ============ -->
+    <section class="view" id="view-search" role="region" aria-label="搜索结果" hidden>
+      <div class="view__scroll search">
+        <div class="search__inner">
+          <div class="crumb">
+            <button class="btn btn--quiet btn--sm" type="button" data-back>
+              <svg aria-hidden="true"><use href="#i-chevron-left"/></svg><span>返回</span></button>
+            <span class="h-kicker">Search · 搜索</span>
+          </div>
+
+          <div class="field search__field" id="f-search">
+            <div class="field-wrap field-wrap--ico field-wrap--tool">
+              <svg class="field__ico" aria-hidden="true"><use href="#i-search"/></svg>
+              <input class="field__input" id="inSearch" type="search" autocomplete="off"
+                     placeholder="搜曲目、歌手、专辑、歌单或歌词" aria-label="搜索关键词"
+                     aria-describedby="searchHint">
+              <button class="field__tool" type="button" id="btnSearchClear" aria-label="清空搜索词" hidden>
+                <svg aria-hidden="true"><use href="#i-close"/></svg>
+              </button>
+            </div>
+            <p class="field__hint" id="searchHint">按 / 随时唤起；回车按当前分类检索。</p>
+          </div>
+
+          <div class="tabs search__tabs" id="searchTabs" role="tablist" aria-label="搜索分类"></div>
+          <div class="search__body" id="searchBody" role="tabpanel" tabindex="0"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 歌单 / 专辑详情（辅助视图） ============ -->
+    <section class="view" id="view-detail" role="region" aria-label="歌单与专辑详情" hidden>
+      <div class="view__scroll detail">
+        <div class="detail__inner">
+          <div class="crumb">
+            <button class="btn btn--quiet btn--sm" type="button" data-back>
+              <svg aria-hidden="true"><use href="#i-chevron-left"/></svg><span>返回</span></button>
+            <span class="h-kicker" id="detailKicker">—</span>
+          </div>
+          <header class="detail__head" id="detailHead"></header>
+          <div class="detail__list" id="detailList"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 个人中心（辅助视图） ============ -->
+    <section class="view" id="view-me" role="region" aria-label="个人中心" hidden>
+      <div class="view__scroll me">
+        <div class="me__inner">
+          <div class="crumb">
+            <button class="btn btn--quiet btn--sm" type="button" data-back>
+              <svg aria-hidden="true"><use href="#i-chevron-left"/></svg><span>返回</span></button>
+            <span class="h-kicker">Account · 个人中心</span>
+          </div>
+          <div class="me__anon" id="meAnon">
+            <div class="empty">
+              <svg aria-hidden="true"><use href="#i-user"/></svg>
+              <p>登录后可查看资料、会员、收藏与设备。</p>
+              <button class="btn btn--primary" type="button" id="btnMeSignin">
+                <svg aria-hidden="true"><use href="#i-user-plus"/></svg><span>登录</span></button>
+            </div>
+          </div>
+          <header class="me__head" id="meHead" hidden></header>
+          <div class="tabs me__tabs" id="meTabs" role="tablist" aria-label="个人中心分区" hidden></div>
+          <div class="me__pane" id="mePane" role="tabpanel" tabindex="0" hidden></div>
+          <div class="mock-bar" id="mockBar" hidden>
+            <span class="mock-bar__l">走查 · 当前分区</span>
+            <button class="btn btn--sm btn--quiet" type="button" data-mock="idle" aria-pressed="true">正常</button>
+            <button class="btn btn--sm btn--quiet" type="button" data-mock="load" aria-pressed="false">载入中</button>
+            <button class="btn btn--sm btn--quiet" type="button" data-mock="empty" aria-pressed="false">空态</button>
+            <button class="btn btn--sm btn--quiet" type="button" data-mock="fail" aria-pressed="false">加载失败</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ============ 常驻传输区：波形 + 控制 ============ -->
+  <footer class="dock" id="dock">
+    <div class="wave" id="wave" role="slider" tabindex="0"
+         aria-label="播放进度" aria-valuemin="0" aria-valuemax="252" aria-valuenow="0" aria-valuetext="0 分 00 秒">
+      <div class="wave__bars" id="waveBars" aria-hidden="true"></div>
+      <svg class="wave__line" id="waveLine" viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
+        <defs>
+          <clipPath id="waveClip"><rect id="waveClipRect" x="0" y="0" width="0" height="100"/></clipPath>
+        </defs>
+        <g class="wave__breath">
+          <path id="wavePathIdle" class="wave__path wave__path--idle" d=""/>
+          <g clip-path="url(#waveClip)">
+            <path id="wavePathPlay" class="wave__path wave__path--play" d=""/>
+          </g>
+        </g>
+        <line id="waveHeadBar" class="wave__headbar" x1="0" y1="8" x2="0" y2="92"/>
+        <circle id="waveHead" class="wave__head" cx="0" cy="50" r="3.6"/>
+      </svg>
+      <div class="wave__hover-tip" id="waveTip">0:00</div>
+      <div class="wave__times">
+        <span class="cur" id="tCur">0:00</span>
+        <span id="tRem">-4:12</span>
+      </div>
+    </div>
+
+    <div class="controls">
+      <div class="controls__left">
+        <button class="icon-btn" id="btnShuffle" aria-pressed="false" aria-label="随机播放" title="随机播放 (S)">
+          <svg><use href="#i-shuffle"/></svg>
+        </button>
+        <button class="icon-btn hide-sm" id="btnRepeat" aria-label="循环模式：列表循环" title="循环模式 (R)">
+          <svg><use href="#i-repeat"/></svg>
+        </button>
+        <button class="icon-btn hide-sm" id="btnQueue" aria-label="查看播放队列" title="队列 (Q)">
+          <svg><use href="#i-queue"/></svg>
+        </button>
+        <span class="chip hide-sm" id="bitDepth">24bit / 96kHz</span>
+      </div>
+
+      <div class="controls__center">
+        <button class="icon-btn skip-btn" id="btnPrev" aria-label="上一首 (←)">
+          <svg><use href="#i-prev"/></svg>
+        </button>
+        <button class="play-btn is-playing" id="btnPlay" aria-label="暂停 (空格)" title="播放 / 暂停 (空格)">
+          <svg class="ico-play"><use href="#i-play"/></svg>
+          <svg class="ico-pause"><use href="#i-pause"/></svg>
+        </button>
+        <button class="icon-btn skip-btn" id="btnNext" aria-label="下一首 (→)">
+          <svg><use href="#i-next"/></svg>
+        </button>
+      </div>
+
+      <div class="controls__right">
+        <div class="volume">
+          <button class="icon-btn icon-btn--sm" id="btnMute" aria-label="静音" title="静音 (M)">
+            <svg><use href="#i-volume"/></svg>
+          </button>
+          <div class="slider" id="volSlider" role="slider" tabindex="0" aria-label="音量"
+               aria-valuemin="0" aria-valuemax="100" aria-valuenow="72">
+            <div class="slider__rail"><div class="slider__fill"></div></div>
+            <div class="slider__knob"></div>
+          </div>
+        </div>
+        <button class="icon-btn hide-sm" id="btnWaveToggle" aria-label="音浪形态：竖条" title="音浪形态 (W)">
+          <svg><use href="#i-waveform" id="waveToggleIcon"/></svg>
+        </button>
+        <button class="icon-btn" id="btnArtToggle" aria-pressed="true" aria-label="切换封面视觉" title="写真 / 封面 (I)">
+          <svg><use href="#i-image"/></svg>
+        </button>
+        <button class="icon-btn" id="btnLyricToggle" aria-pressed="true" aria-label="切换歌词显示" title="歌词 (L)">
+          <svg><use href="#i-lyrics"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- 非播放视图的迷你信息条 -->
+    <div class="minibar" id="minibar" role="button" tabindex="0" aria-label="展开正在播放">
+      <div class="minibar__art"><img id="mbArt" src="assets/art/cover-mist.jpg" alt=""></div>
+      <div class="minibar__id">
+        <div class="minibar__t" id="mbTitle">云海尽处</div>
+        <div class="minibar__a" id="mbArtist">姜月初</div>
+      </div>
+      <span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span class="icon-btn icon-btn--sm" aria-hidden="true"><svg><use href="#i-chevron-down"/></svg></span>
+      <div class="minibar__prog" id="mbProg"></div>
+    </div>
+  </footer>
+</div>
+
+<!-- ===================== 外观设置抽屉 ===================== -->
+<aside class="sheet" id="sheetSettings" role="dialog" aria-modal="true" aria-labelledby="setTitle" aria-hidden="true">
+  <div class="sheet__head">
+    <h2 class="sheet__title" id="setTitle">外观与体验</h2>
+    <div class="topbar__spacer"></div>
+    <button class="icon-btn" id="btnCloseSettings" aria-label="关闭设置"><svg><use href="#i-close"/></svg></button>
+  </div>
+  <div class="sheet__body">
+    <div class="sheet__group">
+      <p class="sheet__legend">主题 · Themes</p>
+      <div class="themes" id="themeGrid" role="radiogroup" aria-label="主题"></div>
+    </div>
+
+    <div class="sheet__group">
+      <p class="sheet__legend">强调色 · Accent</p>
+      <div class="accents" id="accentRow" role="radiogroup" aria-label="强调色"></div>
+    </div>
+
+    <div class="sheet__group">
+      <p class="sheet__legend">视觉强度 · Effects</p>
+      <div class="field">
+        <div class="field__label"><span>背景虚化</span><span class="field__val" id="blurVal">64px</span></div>
+        <div class="slider" id="blurSlider" role="slider" tabindex="0" aria-label="背景虚化强度"
+             aria-valuemin="0" aria-valuemax="100" aria-valuenow="64">
+          <div class="slider__rail"><div class="slider__fill"></div></div>
+          <div class="slider__knob"></div>
+        </div>
+      </div>
+      <div class="field">
+        <div class="field__label"><span>光晕与颗粒</span></div>
+        <button class="switch" id="swFx" role="switch" aria-checked="true">
+          <span class="switch__track"><span class="switch__thumb"></span></span>
+          <span class="switch__label">开启氛围光效</span>
+        </button>
+      </div>
+      <div class="field">
+        <div class="field__label"><span>动效</span></div>
+        <button class="switch" id="swMotion" role="switch" aria-checked="false">
+          <span class="switch__track"><span class="switch__thumb"></span></span>
+          <span class="switch__label">减少动画（无障碍）</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="sheet__group">
+      <p class="sheet__legend">布局密度 · Density</p>
+      <div class="seg" role="group" aria-label="列表密度">
+        <button data-density="compact" aria-pressed="false">紧凑</button>
+        <button data-density="normal"  aria-pressed="true">标准</button>
+        <button data-density="roomy"   aria-pressed="false">宽松</button>
+      </div>
+    </div>
+
+    <div class="sheet__group">
+      <p class="sheet__legend">音浪形态 · Waveform</p>
+      <div class="seg" role="group" aria-label="音浪形态">
+        <button data-wave="bars" aria-pressed="true">竖条</button>
+        <button data-wave="line"  aria-pressed="false">波浪线</button>
+      </div>
+    </div>
+
+    <div class="sheet__group">
+      <p class="sheet__legend">歌词显示 · Lyrics</p>
+      <div class="seg" role="group" aria-label="歌词模式">
+        <button data-lymode="karaoke" aria-pressed="true">逐字</button>
+        <button data-lymode="line"    aria-pressed="false">逐行</button>
+        <button data-lymode="static"  aria-pressed="false">静态</button>
+      </div>
+    </div>
+
+    <div class="sheet__group">
+      <p class="sheet__legend">键盘快捷键 · Shortcuts</p>
+      <ul class="shortcuts">
+        <li><span>播放 / 暂停</span><span class="kbd">Space</span></li>
+        <li><span>上一首 / 下一首</span><span class="kbd">← →</span></li>
+        <li><span>快退 / 快进 5 秒</span><span class="kbd">↓ ↑</span></li>
+        <li><span>音量 ±5</span><span class="kbd">- =</span></li>
+        <li><span>切换主题</span><span class="kbd">T</span></li>
+        <li><span>音浪：竖条 / 波浪线</span><span class="kbd">W</span></li>
+        <li><span>收藏当前曲目</span><span class="kbd">H</span></li>
+        <li><span>跳转视图</span><span class="kbd">1 2 3 4</span></li>
+      </ul>
+    </div>
+
+    <div class="sheet__group">
+      <a class="btn btn--ghost btn--block" href="showcase.html">
+        <svg><use href="#i-sparkle"/></svg><span>打开设计规范总览板</span>
+      </a>
+      <a class="btn btn--ghost btn--block" href="mobile.html">
+        <svg><use href="#i-library"/></svg><span>打开手机端原型（同一套令牌）</span>
+      </a>
+    </div>
+  </div>
+</aside>
+
+<!-- ===================== 曲目行「更多操作」浮层（全页共用一枚，按行定位） ===================== -->
+<div class="menu row-menu" id="rowMenu" role="menu" aria-label="曲目操作">
+  <p class="menu__head" id="rowMenuTitle">—</p>
+  <button class="menu__item" type="button" role="menuitem" data-row="queue">
+    <svg aria-hidden="true"><use href="#i-queue"/></svg><span>加入播放队列</span></button>
+  <button class="menu__item" type="button" role="menuitem" data-row="next">
+    <svg aria-hidden="true"><use href="#i-next"/></svg><span>下一首播</span></button>
+  <button class="menu__item" type="button" role="menuitem" data-row="like">
+    <svg aria-hidden="true"><use href="#i-heart"/></svg><span id="rowLikeText">收藏</span></button>
+  <button class="menu__item" type="button" role="menuitem" data-row="download">
+    <svg aria-hidden="true"><use href="#i-download"/></svg><span>下载到本地</span><span class="menu__val" id="rowDlSize">—</span></button>
+  <button class="menu__item" type="button" role="menuitem" data-row="lyric">
+    <svg aria-hidden="true"><use href="#i-lyrics"/></svg><span>查看歌词</span></button>
+  <button class="menu__item" type="button" role="menuitem" data-row="copy">
+    <svg aria-hidden="true"><use href="#i-share"/></svg><span>复制链接</span></button>
+  <div class="menu__sep"></div>
+  <button class="menu__item menu__item--danger" type="button" role="menuitem" data-row="report">
+    <svg aria-hidden="true"><use href="#i-flag"/></svg><span>举报该曲目</span></button>
+</div>
+
+<!-- ===================== 登录门禁：三种最小形态，完整流程在 auth.html ===================== -->
+<div class="dialog gate" id="dlgLogin" role="dialog" aria-modal="true"
+     aria-labelledby="gateTitle" aria-describedby="gateSub">
+  <button class="icon-btn icon-btn--sm dialog__close" type="button" data-close aria-label="关闭">
+    <svg aria-hidden="true"><use href="#i-close"/></svg>
+  </button>
+  <h2 class="dialog__title" id="gateTitle">登录后继续</h2>
+  <p class="dialog__body" id="gateSub">登录用于同步收藏、下载与跨设备续播。演示环境不接服务端，账号只需通过格式校验。</p>
+
+  <div class="tabs gate__tabs" id="gateTabs" role="tablist" aria-label="登录方式">
+    <button class="tabs__btn" type="button" role="tab" id="gt-pwd" data-gate="pwd"
+            aria-selected="true" aria-controls="gp-pwd">密码</button>
+    <button class="tabs__btn" type="button" role="tab" id="gt-sms" data-gate="sms"
+            aria-selected="false" aria-controls="gp-sms" tabindex="-1">短信</button>
+    <button class="tabs__btn" type="button" role="tab" id="gt-qr" data-gate="qr"
+            aria-selected="false" aria-controls="gp-qr" tabindex="-1">扫码</button>
+  </div>
+
+  <form class="gpane" id="gp-pwd" data-gpane="pwd" role="tabpanel" aria-labelledby="gt-pwd">
+    <div class="field" id="f-gate-acc">
+      <label class="field__label" for="in-gate-acc">账号</label>
+      <div class="field-wrap field-wrap--ico">
+        <svg class="field__ico" aria-hidden="true"><use href="#i-mail"/></svg>
+        <input class="field__input" id="in-gate-acc" type="text" autocomplete="username" data-autofocus
+               placeholder="手机号 / 邮箱 / SF-2077-4416" aria-describedby="e-gate-acc">
+      </div>
+      <p class="field__err" id="e-gate-acc"><svg aria-hidden="true"><use href="#i-alert"/></svg><span></span></p>
+    </div>
+    <div class="field" id="f-gate-pw">
+      <label class="field__label" for="in-gate-pw">密码</label>
+      <div class="field-wrap field-wrap--ico">
+        <svg class="field__ico" aria-hidden="true"><use href="#i-lock"/></svg>
+        <input class="field__input" id="in-gate-pw" type="password" autocomplete="current-password"
+               placeholder="至少 8 个字符" aria-describedby="e-gate-pw">
+      </div>
+      <p class="field__err" id="e-gate-pw"><svg aria-hidden="true"><use href="#i-alert"/></svg><span></span></p>
+    </div>
+    <button class="btn btn--primary btn--block" type="submit" id="btnGatePwd">登录</button>
+  </form>
+
+  <form class="gpane" id="gp-sms" data-gpane="sms" role="tabpanel" aria-labelledby="gt-sms" hidden>
+    <div class="field" id="f-gate-phone">
+      <div class="field__row">
+        <label class="field__label" for="in-gate-phone">手机号</label>
+        <button class="btn btn--quiet btn--sm" type="button" id="btnGateSend">获取验证码</button>
+      </div>
+      <div class="field-wrap field-wrap--ico">
+        <svg class="field__ico" aria-hidden="true"><use href="#i-phone"/></svg>
+        <input class="field__input" id="in-gate-phone" type="tel" inputmode="numeric" maxlength="11"
+               autocomplete="tel" placeholder="11 位中国大陆手机号" aria-describedby="e-gate-phone">
+      </div>
+      <p class="field__err" id="e-gate-phone"><svg aria-hidden="true"><use href="#i-alert"/></svg><span></span></p>
+    </div>
+    <div class="field" id="f-gate-code">
+      <label class="field__label" for="gc1">短信验证码</label>
+      <div class="otp otp--sm" id="otpGate">
+        <input class="otp__cell" id="gc1" inputmode="numeric" maxlength="1" placeholder="·" aria-label="验证码第 1 位">
+        <input class="otp__cell" inputmode="numeric" maxlength="1" placeholder="·" aria-label="验证码第 2 位">
+        <input class="otp__cell" inputmode="numeric" maxlength="1" placeholder="·" aria-label="验证码第 3 位">
+        <input class="otp__cell" inputmode="numeric" maxlength="1" placeholder="·" aria-label="验证码第 4 位">
+        <input class="otp__cell" inputmode="numeric" maxlength="1" placeholder="·" aria-label="验证码第 5 位">
+        <input class="otp__cell" inputmode="numeric" maxlength="1" placeholder="·" aria-label="验证码第 6 位">
+      </div>
+      <p class="field__hint" id="gateCodeHint">设计稿不真的下发短信，任意 6 位数字即可通过。</p>
+      <p class="field__err" id="e-gate-code"><svg aria-hidden="true"><use href="#i-alert"/></svg><span></span></p>
+    </div>
+    <button class="btn btn--primary btn--block" type="submit" id="btnGateSms">登录</button>
+  </form>
+
+  <div class="gpane" id="gp-qr" data-gpane="qr" role="tabpanel" aria-labelledby="gt-qr" hidden>
+    <div class="gate__qr">
+      <span class="qr" id="qrGate" data-seed="soforge-gate" data-state="live">
+        <span class="qr__grid"></span>
+        <span class="qr__logo"><svg aria-hidden="true"><use href="#i-waveform"/></svg></span>
+        <span class="qr__veil"><svg aria-hidden="true"><use href="#i-alert"/></svg><span>二维码已过期</span></span>
+      </span>
+      <div class="gate__qrside">
+        <p class="gate__state" id="qrGateState" data-state="live">
+          <svg aria-hidden="true"><use href="#i-scan"/></svg>等待扫码</p>
+        <p class="field__hint">用手机端「扫码登录」对准此码。占位码形制不可被真实扫描。</p>
+        <div class="gate__qrctl">
+          <button class="btn btn--quiet btn--sm" type="button" id="btnQrRefresh">
+            <svg aria-hidden="true"><use href="#i-refresh"/></svg><span>刷新</span></button>
+          <button class="btn btn--quiet btn--sm" type="button" data-gq="scanned">模拟扫码</button>
+          <button class="btn btn--quiet btn--sm" type="button" data-gq="expired">模拟过期</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <p class="gate__foot">需要注册、找回或其他完整流程？
+    <a class="gate__link" href="auth.html">前往登录 / 注册 / 找回密码</a></p>
+</div>
+
+<!-- ===================== 编辑资料（只改内存态） ===================== -->
+<div class="dialog" id="dlgProfile" role="dialog" aria-modal="true" aria-labelledby="pfTitle">
+  <button class="icon-btn icon-btn--sm dialog__close" type="button" data-close aria-label="关闭">
+    <svg aria-hidden="true"><use href="#i-close"/></svg>
+  </button>
+  <h2 class="dialog__title" id="pfTitle">编辑资料</h2>
+  <p class="dialog__body">昵称、城市与简介改在本机内存中生效，刷新后回到名册默认值。</p>
+  <form id="formProfile">
+    <div class="field" id="f-pf-name">
+      <label class="field__label" for="in-pf-name">昵称</label>
+      <input class="field__input" id="in-pf-name" type="text" maxlength="20" aria-describedby="e-pf-name">
+      <p class="field__err" id="e-pf-name"><svg aria-hidden="true"><use href="#i-alert"/></svg><span></span></p>
+    </div>
+    <div class="field" id="f-pf-city">
+      <label class="field__label" for="in-pf-city">城市</label>
+      <input class="field__input" id="in-pf-city" type="text" maxlength="20" placeholder="例如：上海" aria-describedby="e-pf-city">
+      <p class="field__err" id="e-pf-city"><svg aria-hidden="true"><use href="#i-alert"/></svg><span></span></p>
+    </div>
+    <div class="field" id="f-pf-bio">
+      <label class="field__label" for="in-pf-bio">简介<span class="field__val" id="pfBioVal">0 / 60</span></label>
+      <input class="field__input" id="in-pf-bio" type="text" maxlength="60" aria-describedby="e-pf-bio">
+      <p class="field__err" id="e-pf-bio"><svg aria-hidden="true"><use href="#i-alert"/></svg><span></span></p>
+    </div>
+  </form>
+  <div class="dialog__foot">
+    <button class="btn btn--quiet" type="button" data-close>取消</button>
+    <button class="btn btn--primary" type="button" id="btnPfSave">保存</button>
+  </div>
+</div>
+
+<!-- ===================== 二次确认（退出登录 / 举报 / 注销账号共用） ===================== -->
+<div class="dialog" id="dlgConfirm" role="alertdialog" aria-modal="true"
+     aria-labelledby="cfTitle" aria-describedby="cfBody">
+  <button class="icon-btn icon-btn--sm dialog__close" type="button" data-close aria-label="关闭">
+    <svg aria-hidden="true"><use href="#i-close"/></svg>
+  </button>
+  <h2 class="dialog__title" id="cfTitle">确认操作</h2>
+  <p class="dialog__body" id="cfBody">—</p>
+  <div class="dialog__foot">
+    <button class="btn btn--quiet" type="button" data-close>取消</button>
+    <button class="btn btn--danger" type="button" id="btnConfirmOk">确认</button>
+  </div>
+</div>
+
+<div class="backdrop" id="backdrop"></div>
+<div class="toast-wrap" id="toastWrap" aria-live="polite"></div>
+<div class="visually-hidden" id="liveRegion" role="status" aria-live="polite"></div>
+
+<script src="scripts/data.js"></script>
+<script src="scripts/forms.js"></script>
+<script src="scripts/app.js"></script>
+</body>
+</html>

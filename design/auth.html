@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="obsidian" data-accent="moonlight" data-fx="on" data-density="normal" data-motion="on">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<title>登录 · Soforge Music 界面设计稿</title>
+<meta name="description" content="Soforge Music 身份认证界面设计稿 — 密码 / 短信 / 扫码登录、注册、找回密码，含校验与提交状态走查。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles/tokens.css">
+<link rel="stylesheet" href="styles/base.css">
+<link rel="stylesheet" href="styles/auth.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%230b0d12'/%3E%3Ccircle cx='16' cy='16' r='5' fill='%234fd1e0'/%3E%3C/svg%3E">
+</head>
+<body>
+<a class="skip-link" href="#pane-pwd">跳到登录表单</a>
+<script src="scripts/sprite.js"></script>
+
+<!-- ===================== 沉浸背景（与播放器同一套美术） ===================== -->
+<div class="stage" aria-hidden="true">
+  <div class="stage__art is-on" id="stageArt"></div>
+  <div class="stage__mesh"></div>
+  <div class="stage__scrim"></div>
+  <div class="stage__grain"></div>
+</div>
+
+<div class="auth">
+
+  <!-- ===================== 顶栏 ===================== -->
+  <header class="auth__top">
+    <div class="brand">
+      <span class="brand__mark" aria-hidden="true"><svg><use href="#i-waveform"/></svg></span>
+      <span>
+        <span class="brand__name">Soforge Music</span><br>
+        <span class="brand__sub">Sign in</span>
+      </span>
+    </div>
+    <div class="spacer"></div>
+    <div class="look">
+      <button class="btn btn--quiet look__btn" type="button" id="btnLook"
+              aria-label="外观设置"
+              aria-haspopup="dialog" aria-expanded="false" aria-controls="lookMenu">
+        <svg aria-hidden="true"><use href="#i-palette"/></svg><span>外观</span>
+      </button>
+      <div class="menu look__menu" id="lookMenu" role="dialog" aria-label="外观设置">
+        <p class="menu__head">Theme · 主题</p>
+        <div class="look__col" id="swThemes" role="radiogroup" aria-label="主题"></div>
+        <p class="menu__head">Accent · 强调色</p>
+        <div class="look__col look__col--acc" id="swAccents" role="radiogroup" aria-label="强调色"></div>
+        <p class="field__hint look__note">偏好只存在这台浏览器，进入播放器后继续生效。</p>
+      </div>
+    </div>
+    <a class="btn btn--ghost" href="index.html" aria-label="返回播放器">
+      <svg aria-hidden="true"><use href="#i-chevron-left"/></svg><span>返回播放器</span>
+    </a>
+  </header>
+
+  <!-- ===================== 主体 ===================== -->
+  <div class="auth__inner">
+    <div class="auth__grid">
+
+      <!-- 左：品牌叙事 -->
+      <section class="auth__aside" aria-labelledby="authH1">
+        <p class="auth__kick">Hi-Res Lossless Player</p>
+        <h1 class="auth__h1" id="authH1">把整张唱片<br>收进<em>一对耳机</em></h1>
+        <p class="lede">登录后解锁 24bit / 192kHz 母带下载、逐字歌词与跨设备续播。未登录也能试听标准音质，偏好只存在这台设备上。</p>
+
+        <ul class="feat">
+          <li>
+            <span class="feat__ico" aria-hidden="true"><svg><use href="#i-disc"/></svg></span>
+            <span><b>母带音质</b><span>32bit / 192kHz FLAC，频谱不留白</span></span>
+          </li>
+          <li>
+            <span class="feat__ico" aria-hidden="true"><svg><use href="#i-lyrics"/></svg></span>
+            <span><b>逐字歌词</b><span>按行内时间比例点亮，支持自制修订</span></span>
+          </li>
+          <li>
+            <span class="feat__ico" aria-hidden="true"><svg><use href="#i-refresh"/></svg></span>
+            <span><b>跨设备续播</b><span>手机、桌面、车机同一进度同一队列</span></span>
+          </li>
+        </ul>
+
+        <div class="nowcard">
+          <span class="nowcard__art"><img id="nowArt" src="assets/art/cover-mist.jpg" alt=""></span>
+          <span>
+            <span class="nowcard__t" id="nowTitle">云海尽处</span>
+            <span class="nowcard__a" id="nowArtist">姜月初 · 万妖图录</span>
+          </span>
+          <span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>
+        </div>
+
+        <div class="spec-line" style="margin-top:var(--sp-4)">
+          <span>曲库 8,240 张</span><span class="sep">·</span>
+          <span>无损占比 92%</span><span class="sep">·</span>
+          <span>平均码率 2.4 Mbps</span>
+        </div>
+      </section>
+
+      <!-- 右：认证面板 -->
+      <section class="panel" id="authPanel" data-form="signin" data-pane="pwd" aria-label="身份认证">
+
+        <!-- ---------- 登录 ---------- -->
+        <div class="pform" data-form="signin">
+          <div class="panel__head">
+            <h2 class="panel__title">登录</h2>
+            <p class="panel__sub">选择一种方式进入，账号信息只用于同步播放记录。</p>
+          </div>
+
+          <div class="tabs panel__tabs" role="tablist" aria-label="登录方式">
+            <button class="tabs__btn" role="tab" id="tab-pwd" aria-selected="true"  aria-controls="pane-pwd" data-pane-btn="pwd">密码登录</button>
+            <button class="tabs__btn" role="tab" id="tab-sms" aria-selected="false" aria-controls="pane-sms" tabindex="-1" data-pane-btn="sms">短信登录</button>
+            <button class="tabs__btn" role="tab" id="tab-qr"  aria-selected="false" aria-controls="pane-qr"  tabindex="-1" data-pane-btn="qr">扫码登录</button>
+          </div>
+
+          <!-- 密码 -->
+          <form class="ppane form-stack" data-pane="pwd" id="pane-pwd" tabindex="-1" role="tabpanel" aria-labelledby="tab-pwd" novalidate>
+            <div class="banner banner--danger" id="err-pwd" role="alert" hidden>
+              <svg aria-hidden="true"><use href="#i-alert"/></svg>
+              <span class="banner__body"><span class="banner__title">账号或密码不正确</span><br>还可以尝试 4 次，连续 5 次失败将要求短信验证。</span>
+            </div>
+            <div class="field" id="f-pwd-acc">
+              <label class="field__label" for="in-pwd-acc">手机号 / 邮箱<span class="field__req" aria-hidden="true">*</span></label>
+              <div class="field-wrap field-wrap--ico">
+                <svg class="field__ico" aria-hidden="true"><use href="#i-user"/></svg>
+                <input class="field__input" id="in-pwd-acc" name="account" type="text" inputmode="email"
+                       autocomplete="username" placeholder="13800006420 或 lu@soforge.dev"
+                       aria-describedby="h-pwd-acc e-pwd-acc">
+              </div>
+              <p class="field__err" id="e-pwd-acc"><svg aria-hidden="true"><use href="#i-alert"/></svg><span></span></p>
+              <p class="field__hint" id="h-pwd-acc">支持手机号、邮箱或 <span class="h-kicker" style="letter-spacing:.06em">SF-2077-4416</span> 用户 ID。</p>
+            </div>
+            <div class="field" id="f-pwd-pw">
+              <label class="field__label" for="in-pwd-pw">密码<span class="field__req" aria-hidden="true">*</span></label>
+              <div class="field-wrap field-wrap--ico field-wrap--tool">
+                <svg class="field__ico" aria-hidden="true"><use href="#i-lock"/></svg>
+                <input class="field__input" id="in-pwd-pw" name="password" type="password"
+                       autocomplete="current-password" placeholder="至少 8 个字符"
+                       aria-describedby="e-pwd-pw">
+                <button class="field__tool" type="button" data-toggle-pw="in-pwd-pw" aria-label="显示密码" aria-pressed="false">
+                  <svg aria-hidden="true"><use href="#i-eye"/></svg>
+                </button>
+              </div>
+              <p class="field__err" id="e-pwd-pw"><svg aria-hidden="true"><use href="#i-alert"/></svg><span></span></p>
+              <!-- 只在真的开着大写锁定时播报，不进 describedby：常驻引用会让密码框永远念出这句警告 -->
+              <p class="field__hint" id="h-pwd-pw" role="status" hidden>大写锁定已开启，注意密码大小写。</p>
+            </div>
+            <div class="form-row">
+              <label class="check"><input type="checkbox" id="in-remember" checked><span>保持登录 30 天</span></label>
+              <a class="link" href="#reset" data-goto="reset">忘记密码？</a>
+            </div>
+            <button class="btn btn--primary btn--lg btn--block" type="submit" id="btnSigninPwd">登录</button>
+          </form>
+
+          <!-- 短信 -->
+          <form class="ppane form-stack" data-pane="sms" id="pane-sms" role="tabpanel" aria-labelledby="tab-sms" novalidate hidden>
+            <div class="banner banner--ok" id="ok-sms" role="status" hidden>
+              <svg aria-hidden="true"><use href="#i-check"/></svg>
+              <span class="banner__body">验证码已发送至 138****6420，5 分钟内有效。</span>
+            </div>
+            <div class="field" id="f-sms-phone">
+              <label class="field__label" for="in-sms-phone">手机号<span class="field__req" aria-hidden="true">*</span></label>
+              <div class="field-wrap field-wrap--ico">
+                <svg class="field__ico" aria-hidden="true"><use href="#i-phone"/></svg>
+                <input class="field__input" id="in-sms-phone" type="tel" inputmode="numeric"
+                       autocomplete="tel" maxlength="11" placeholder="11 位手机号" aria-describedby="h-sms-phone e-sms-phone">
+              </div>
+              <p class="field__err" id="e-sms-phone"><svg aria-hidden="true"><use href="#i-alert"/></svg><span></span></p>
+              <p class="field__hint" id="h-sms-phone">演示数据：任意 1[3-9] 开头的 11 位号码都能收到码。</p>
+            </div>
+            <div class="field" id="f-sms-code">
+              <div class="field__row">
+                <label class="field__label" for="oc1">验证码<span class="field__req" aria-hidden="true">*</span></label>
+                <button class="field__tool field__tool--inline" type="button" id="btnSendCode">获取验证码</button>
+              </div>
+              <div class="otp" id="otpSign" data-otp>
+                <input class="otp__cell" id="oc1" inputmode="numeric" maxlength="1" placeholder="·" aria-label="验证码第 1 位">
+                <input class="otp__cell" inputmode="numeric" maxlength="1" placeholder="·" aria-label="验证码第 2 位">
+                <input class="otp__cell" inputmode="numeric" maxlength="1" placeholder="·" aria-label="验证码第 3 位">
+                <input class="otp__cell" inputmode="numeric" maxlength="1" placeholder="·" aria-label="验证码第 4 位">
+                <input class="otp__cell" inputmode="numeric" maxlength="1" placeholder="·" aria-label="验证码第 5 位">
+                <input class="otp__cell" inputmode="numeric" maxlength="1" placeholder="·" aria-label="验证码第 6 位">
+              </div>
+              <p class="field__err" id="e-sms-code"><svg aria-hidden="true"><use href="#i-alert"/></svg><span></span></p>
+            </div>
+            <button class="btn btn--primary btn--lg btn--block" type="submit" id="btnSigninSms">登录</button>
+          </form>
+
+          <!-- 扫码 -->
+          <div class="ppane" data-pane="qr" id="pane-qr" role="tabpanel" aria-labelledby="tab-qr" hidden>
+            <div class="qr-box">
+              <div class="qr" id="qrSign" data-seed="soforge-signin-2077" style="--qr-size:168px">
+                <div class="qr__grid"></div>
+                <span class="qr__logo" aria-hidden="true"><svg><use href="#i-waveform"/></svg></span>
+                <span class="qr__veil">
+                  <svg aria-hidden="true"><use href="#i-refresh"/></svg>
+                  二维码已过期<br><button class="btn btn--sm btn--ghost" type="button" id="btnQrRefresh">刷新二维码</button>
+                </span>
+              </div>
+              <p class="qr-box__state" id="qrState" data-state="live" aria-live="polite">
+                <svg aria-hidden="true"><use href="#i-scan"/></svg>等待扫码
+              </p>
+              <p class="qr-box__hint">在手机上打开 Soforge Music →「我的」→ 右上角扫一扫。扫码后需要在手机上点确认。</p>
+              <div class="spec-line">
+                <span>演示：点这里切换</span>
+                <button class="btn btn--sm btn--quiet" type="button" data-qr="live" aria-pressed="true">待扫</button>
+                <button class="btn btn--sm btn--quiet" type="button" data-qr="scanned" aria-pressed="false">已扫待确认</button>
+                <button class="btn btn--sm btn--quiet" type="button" data-qr="expired" aria-pressed="false">已过期</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="divider" style="margin:var(--sp-6) 0 var(--sp-4)">或使用</div>
+          <div class="provs" role="group" aria-label="第三方账号登录">
+            <button class="prov" type="button" style="--h:140" aria-label="使用微信登录">微</button>
+            <button class="prov" type="button" style="--h:205" aria-label="使用 QQ 登录">Q</button>
+            <button class="prov" type="button" style="--h:14" aria-label="使用微博登录">博</button>
+            <button class="prov prov--apple" type="button" aria-label="使用 Apple 登录"></button>
+            <span class="provs__label">第三方仅同步头像与昵称，曲库仍归属本账号。</span>
+          </div>
+
+          <div class="terms field" id="f-terms" style="margin-top:var(--sp-5)">
+            <label class="check check--hit">
+              <input type="checkbox" id="in-terms">
+              <span>我已阅读并同意<a class="link" href="#">《服务条款》</a>与<a class="link" href="#">《隐私政策》</a>，同意按设备类型同步播放记录。</span>
+            </label>
+            <p class="field__err" id="e-terms"><svg aria-hidden="true"><use href="#i-alert"/></svg><span></span></p>
+          </div>
+        </div>
+
+        <!-- ---------- 注册 ---------- -->
+        <div class="pform" data-form="signup" hidden>
+          <div class="panel__head">
+            <h2 class="panel__title">创建账号</h2>
+            <p class="panel__sub">邮箱或手机号二选一即可注册，标准音质永久免费。</p>
+          </div>
+          <form class="form-stack" id="formSignup" novalidate>
+            <div class="form-two">
+              <div class="field" id="f-su-name">
+                <label class="field__label" for="in-su-name">昵称<span class="field__req" aria-hidden="true">*</span></label>
+                <div class="field-wrap">
+                  <input class="field__input" id="in-su-name" type="text" maxlength="20" placeholder="2–20 个字符" aria-describedby="e-su-name">
+                </div>
+                <p class="field__err" id="e-su-name"><svg aria-hidden="true"><use href="#i-alert"/></svg><span></span></p>
+              </div>
+              <div class="field" id="f-su-city">
+                <label class="field__label" for="in-su-city">常听场景</label>
+                <div class="field-wrap select__wrap">
+                  <select class="select" id="in-su-city">
+                    <option>通勤</option><option>专注</option><option>运动</option><option>睡前</option>
+                  </select>
+                  <svg aria-hidden="true"><use href="#i-chevron-down"/></svg>
+                </div>
+              </div>
+            </div>
+            <div class="field" id="f-su-phone">
+              <label class="field__label" for="in-su-phone">手机号<span class="field__req" aria-hidden="true">*</span></label>
+              <div class="field-wrap field-wrap--ico field-wrap--tool">
+                <svg class="field__ico" aria-hidden="true"><use href="#i-phone"/></svg>
+                <input class="field__input" id="in-su-phone" type="tel" inputmode="numeric" maxlength="11" placeholder="11 位手机号" aria-describedby="h-su-phone e-su-phone">
+                <button class="field__tool" type="button" id="btnSuSend">获取验证码</button>
+              </div>
+              <p class="field__err" id="e-su-phone"><svg aria-hidden="true"><use href="#i-alert"/></svg><span></span></p>
+              <p class="field__hint" id="h-su-phone">用于登录找回与设备提醒，不对外展示。</p>
+            </div>
+            <div class="field" id="f-su-code">
+              <label class="field__label" for="sc1">短信验证码<span class="field__req" aria-hidden="true">*</span></label>
+              <div class="otp otp--sm" id="otpSu">
+                <input class="otp__cell" id="sc1" inputmode="numeric" maxlength="1" placeholder="·" aria-label="验证码第 1 位">
+                <input class="otp__cell" inputmode="numeric" maxlength="1" placeholder="·" aria-label="验证码第 2 位">
+                <input class="otp__cell" inputmode="numeric" maxlength="1" placeholder="·" aria-label="验证码第 3 位">
+                <input class="otp__cell" inputmode="numeric" maxlength="1" placeholder="·" aria-label="验证码第 4 位">
+                <input class="otp__cell" inputmode="numeric" maxlength="1" placeholder="·" aria-label="验证码第 5 位">
+                <input class="otp__cell" inputmode="numeric" maxlength="1" placeholder="·" aria-label="验证码第 6 位">
+              </div>
+              <p class="field__err" id="e-su-code"><svg aria-hidden="true"><use href="#i-alert"/></svg><span></span></p>
+            </div>
+            <div class="field" id="f-su-pw">
+              <label class="field__label" for="in-su-pw">设置密码<span class="field__req" aria-hidden="true">*</span></label>
+              <div class="field-wrap field-wrap--ico field-wrap--tool">
+                <svg class="field__ico" aria-hidden="true"><use href="#i-lock"/></svg>
+                <input class="field__input" id="in-su-pw" type="password" autocomplete="new-password" placeholder="8–32 个字符，含数字与字母" aria-describedby="e-su-pw">
+                <button class="field__tool" type="button" data-toggle-pw="in-su-pw" aria-label="显示密码" aria-pressed="false">
+                  <svg aria-hidden="true"><use href="#i-eye"/></svg>
+                </button>
+              </div>
+              <p class="field__err" id="e-su-pw"><svg aria-hidden="true"><use href="#i-alert"/></svg><span></span></p>
+            </div>
+            <div class="pw-meter">
+              <div class="meter meter--segs" id="suStrength" data-level="0" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+              <span id="suStrengthText" data-tone="muted">未填写</span>
+            </div>
+            <div class="terms field" id="f-su-terms">
+              <label class="check check--hit">
+                <input type="checkbox" id="in-su-terms">
+                <span>我已阅读并同意<a class="link" href="#">《服务条款》</a>与<a class="link" href="#">《隐私政策》</a>。</span>
+              </label>
+              <p class="field__err" id="e-su-terms"><svg aria-hidden="true"><use href="#i-alert"/></svg><span></span></p>
+            </div>
+            <button class="btn btn--primary btn--lg btn--block" type="submit" id="btnSignup">注册并登录</button>
+          </form>
+          <div class="panel__foot">
+            <span>已有账号？</span>
+            <button class="btn btn--quiet btn--sm" type="button" data-goto="signin">返回登录</button>
+          </div>
+        </div>
+
+        <!-- ---------- 找回密码 ---------- -->
+        <div class="pform" data-form="reset" hidden>
+          <div class="panel__head">
+            <h2 class="panel__title">重置密码</h2>
+            <p class="panel__sub">验证账号后设置新密码，登录状态会在所有设备失效。</p>
+          </div>
+          <div class="steps" id="resetSteps">
+            <span class="steps__n" data-state="on"><span class="steps__dot">1</span>验证账号</span>
+            <span class="steps__bar"></span>
+            <span class="steps__n" data-state="todo"><span class="steps__dot">2</span>设置新密码</span>
+            <span class="steps__bar"></span>
+            <span class="steps__n" data-state="todo"><span class="steps__dot">3</span>完成</span>
+          </div>
+          <form class="form-stack" id="formReset" novalidate>
+            <div data-step="1">
+              <div class="field" id="f-rs-acc">
+                <label class="field__label" for="in-rs-acc">注册手机号<span class="field__req" aria-hidden="true">*</span></label>
+                <div class="field-wrap field-wrap--ico field-wrap--tool">
+                  <svg class="field__ico" aria-hidden="true"><use href="#i-phone"/></svg>
+                  <input class="field__input" id="in-rs-acc" type="tel" inputmode="numeric" maxlength="11" placeholder="11 位手机号" aria-describedby="e-rs-acc">
+                  <button class="field__tool" type="button" id="btnRsSend">获取验证码</button>
+                </div>
+                <p class="field__err" id="e-rs-acc"><svg aria-hidden="true"><use href="#i-alert"/></svg><span></span></p>
+              </div>
+              <div class="field" id="f-rs-code">
+                <label class="field__label" for="rc1">短信验证码</label>
+                <div class="otp otp--sm" id="otpRs">
+                  <input class="otp__cell" id="rc1" inputmode="numeric" maxlength="1" placeholder="·" aria-label="验证码第 1 位">
+                  <input class="otp__cell" inputmode="numeric" maxlength="1" placeholder="·" aria-label="验证码第 2 位">
+                  <input class="otp__cell" inputmode="numeric" maxlength="1" placeholder="·" aria-label="验证码第 3 位">
+                  <input class="otp__cell" inputmode="numeric" maxlength="1" placeholder="·" aria-label="验证码第 4 位">
+                  <input class="otp__cell" inputmode="numeric" maxlength="1" placeholder="·" aria-label="验证码第 5 位">
+                  <input class="otp__cell" inputmode="numeric" maxlength="1" placeholder="·" aria-label="验证码第 6 位">
+                </div>
+                <p class="field__err" id="e-rs-code"><svg aria-hidden="true"><use href="#i-alert"/></svg><span></span></p>
+              </div>
+              <button class="btn btn--primary btn--block" type="button" id="btnRsNext">下一步</button>
+            </div>
+            <div data-step="2" hidden>
+              <div class="field" id="f-rs-pw">
+                <label class="field__label" for="in-rs-pw">新密码<span class="field__req" aria-hidden="true">*</span></label>
+                <div class="field-wrap field-wrap--ico field-wrap--tool">
+                  <svg class="field__ico" aria-hidden="true"><use href="#i-lock"/></svg>
+                  <input class="field__input" id="in-rs-pw" type="password" autocomplete="new-password" placeholder="8–32 个字符" aria-describedby="e-rs-pw">
+                  <button class="field__tool" type="button" data-toggle-pw="in-rs-pw" aria-label="显示密码" aria-pressed="false">
+                    <svg aria-hidden="true"><use href="#i-eye"/></svg>
+                  </button>
+                </div>
+                <p class="field__err" id="e-rs-pw"><svg aria-hidden="true"><use href="#i-alert"/></svg><span></span></p>
+              </div>
+              <div class="pw-meter">
+                <div class="meter meter--segs" id="rsStrength" data-level="0" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+                <span id="rsStrengthText" data-tone="muted">未填写</span>
+              </div>
+              <div class="field" id="f-rs-pw2">
+                <label class="field__label" for="in-rs-pw2">确认新密码<span class="field__req" aria-hidden="true">*</span></label>
+                <div class="field-wrap field-wrap--ico">
+                  <svg class="field__ico" aria-hidden="true"><use href="#i-shield"/></svg>
+                  <input class="field__input" id="in-rs-pw2" type="password" autocomplete="new-password" placeholder="再输入一次" aria-describedby="e-rs-pw2">
+                </div>
+                <p class="field__err" id="e-rs-pw2"><svg aria-hidden="true"><use href="#i-alert"/></svg><span></span></p>
+              </div>
+              <label class="check check--hit" style="margin-bottom:var(--sp-5)">
+                <input type="checkbox" id="in-rs-logout" checked>
+                <span>同时退出其他 3 台已登录设备</span>
+              </label>
+              <button class="btn btn--primary btn--block" type="submit">保存并重新登录</button>
+            </div>
+            <div data-step="3" hidden>
+              <div class="banner banner--ok" role="status">
+                <svg aria-hidden="true"><use href="#i-check"/></svg>
+                <span class="banner__body"><span class="banner__title">密码已更新</span><br>演示环境不会真的发送通知。3 秒后返回登录。</span>
+              </div>
+            </div>
+          </form>
+          <div class="panel__foot">
+            <span>想起密码了？</span>
+            <button class="btn btn--quiet btn--sm" type="button" data-goto="signin">返回登录</button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- ===================== 状态走查（设计稿专用） ===================== -->
+  <div class="demo-bar">
+    <span class="demo-bar__l">走查状态</span>
+    <button class="btn btn--sm btn--quiet" type="button" data-state="idle" aria-pressed="true">默认</button>
+    <button class="btn btn--sm btn--quiet" type="button" data-state="invalid" aria-pressed="false">字段错误</button>
+    <button class="btn btn--sm btn--quiet" type="button" data-state="server" aria-pressed="false">服务端拒绝</button>
+    <button class="btn btn--sm btn--quiet" type="button" data-state="busy" aria-pressed="false">提交中</button>
+    <button class="btn btn--sm btn--quiet" type="button" data-state="done" aria-pressed="false">成功</button>
+    <span class="demo-bar__l" style="margin-left:var(--sp-4)">面板</span>
+    <button class="btn btn--sm btn--quiet" type="button" data-goto="signin">登录</button>
+    <button class="btn btn--sm btn--quiet" type="button" data-goto="signup">注册</button>
+    <button class="btn btn--sm btn--quiet" type="button" data-goto="reset">找回密码</button>
+  </div>
+
+  <footer class="auth__foot">
+    <span>Soforge Music · Design Mock v1.4 · 无真实账号后端</span>
+    <nav aria-label="页脚链接">
+      <a href="#">服务条款</a><a href="#">隐私政策</a><a href="#">安全中心</a><a href="showcase.html">设计规范</a>
+    </nav>
+  </footer>
+</div>
+
+<!-- 登录成功：与桌面端 / 手机端复用同一个 .dialog 组件与焦点陷阱 -->
+<div class="backdrop" id="okBackdrop"></div>
+<div class="dialog" id="okDialog" role="dialog" aria-modal="true" aria-labelledby="okTitle" aria-describedby="okBody">
+  <button class="icon-btn icon-btn--sm dialog__close" type="button" data-close aria-label="关闭">
+    <svg aria-hidden="true"><use href="#i-close"/></svg>
+  </button>
+  <span class="avatar avatar--3" style="--h:158;margin-bottom:var(--sp-4)" aria-hidden="true"><svg style="width:46%;height:46%" aria-hidden="true"><use href="#i-check"/></svg></span>
+  <h2 class="dialog__title" id="okTitle">登录成功</h2>
+  <p class="dialog__body" id="okBody">已按当前方案同步播放记录与偏好。母带音质、离线下载与跨设备续播已解锁。</p>
+  <div class="spec-line" style="margin-top:var(--sp-3)">
+    <span id="okMethod">密码登录</span><span class="sep">·</span><span id="okAccount">138****6420</span><span class="sep">·</span><span>设备：本机浏览器</span>
+  </div>
+  <div class="dialog__foot">
+    <button class="btn btn--quiet" type="button" id="okStay" data-close>留在本页</button>
+    <button class="btn btn--primary" type="button" id="okGo" data-autofocus>进入播放器</button>
+  </div>
+</div>
+
+<div class="toast-wrap" id="toastWrap" aria-live="polite"></div>
+
+<script src="scripts/data.js"></script>
+<script src="scripts/forms.js"></script>
+<script src="scripts/auth.js"></script>
+</body>
+</html>

@@ -1,0 +1,374 @@
+/* ==========================================================================
+   SOFORGE MUSIC · Design Tokens
+   三层令牌：primitives(原始值) → semantic(语义) → component(组件)
+   主题切换 = 覆写 semantic 层；组件层只引用 semantic，不写字面量。
+   ========================================================================== */
+
+/* ---------- 1. Primitives ---------- */
+:root {
+  /* 中性阶（暗场） */
+  --n-0:  #06070a;
+  --n-5:  #0b0d12;
+  --n-10: #12151c;
+  --n-15: #191d26;
+  --n-20: #21262f;
+  --n-30: #2c323d;
+  --n-40: #3d4552;
+  --n-50: #5b6472;
+  --n-60: #7d8794;
+  --n-70: #a8b1bd;
+  --n-80: #cdd4dd;
+  --n-90: #e8ecf1;
+  --n-100:#ffffff;
+
+  /* 阶 */
+  --sp-1: 4px;   --sp-2: 8px;   --sp-3: 12px;  --sp-4: 16px;
+  --sp-5: 20px;  --sp-6: 24px;  --sp-8: 32px;  --sp-10: 40px;
+  --sp-12: 48px; --sp-16: 64px; --sp-20: 80px;
+
+  --r-xs: 6px; --r-sm: 10px; --r-md: 14px; --r-lg: 20px;
+  --r-xl: 28px; --r-2xl: 40px; --r-full: 999px;
+
+  --fs-11: 11px; --fs-12: 12px; --fs-13: 13px; --fs-14: 14px;
+  --fs-16: 16px; --fs-18: 18px; --fs-20: 20px; --fs-24: 24px;
+  --fs-32: 32px; --fs-44: 44px;
+
+  /* 字体族：拉丁用几何无衬线，中文回落系统黑体，等宽用于技术读数 */
+  --f-display: "Space Grotesk", "PingFang SC", "HarmonyOS Sans SC",
+               "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  --f-body:    "Inter", "PingFang SC", "HarmonyOS Sans SC",
+               "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  --f-mono:    "JetBrains Mono", "SFMono-Regular", Consolas,
+               "Liberation Mono", monospace;
+
+  /* 动效 */
+  --d-fast: 140ms; --d-base: 220ms; --d-slow: 360ms; --d-sheen: 9s;
+  --ease-out: cubic-bezier(.22,.61,.36,1);
+  --ease-in:  cubic-bezier(.4,0,1,1);
+  --ease-soft: cubic-bezier(.33,.1,.2,1);
+
+  /* 默认强调色（月白青） */
+  --a-h: 190; --a-s: 88%; --a-l: 58%;
+  --b-h: 262; --b-s: 82%; --b-l: 66%;
+}
+
+/* ---------- 2. Semantic · 主题 ---------- */
+
+/* 墨夜 Obsidian —— 默认，OLED 近黑 + 冷白光环 */
+html[data-theme="obsidian"] {
+  color-scheme: dark;
+  --bg:            #06070a;
+  --bg-veil:       rgba(6,7,10,.72);
+  --surface-1:     rgba(255,255,255,.045);
+  --surface-2:     rgba(255,255,255,.075);
+  --surface-3:     rgba(255,255,255,.11);
+  --surface-solid: #12151c;
+  --glass:         rgba(14,17,23,.62);
+  --glass-strong:  rgba(9,11,15,.86);
+  --line:          rgba(255,255,255,.10);
+  --line-strong:   rgba(255,255,255,.20);
+  --text:          #f2f5f8;
+  --text-2:        #b9c2cd;
+  --text-3:        #79838f;
+  --text-inv:      #0a0c10;
+  --scrim:         linear-gradient(180deg, rgba(6,7,10,.55) 0%, rgba(6,7,10,.28) 32%, rgba(6,7,10,.82) 78%, #06070a 100%);
+  --art-blur:      64px;
+  --art-dim:       .62;
+  --shadow-1: 0 1px 2px rgba(0,0,0,.5);
+  --shadow-2: 0 12px 32px -8px rgba(0,0,0,.7);
+  --shadow-3: 0 28px 80px -20px rgba(0,0,0,.85);
+  --grain-op: .05;
+}
+
+/* 深海 Abyss —— 午夜靛蓝 + 电光蓝 */
+html[data-theme="abyss"] {
+  color-scheme: dark;
+  --bg:            #070b1a;
+  --bg-veil:       rgba(7,11,26,.72);
+  --surface-1:     rgba(120,170,255,.07);
+  --surface-2:     rgba(120,170,255,.11);
+  --surface-3:     rgba(120,170,255,.16);
+  --surface-solid: #0d1330;
+  --glass:         rgba(11,17,42,.62);
+  --glass-strong:  rgba(7,11,26,.86);
+  --line:          rgba(150,190,255,.14);
+  --line-strong:   rgba(150,190,255,.26);
+  --text:          #eef4ff;
+  --text-2:        #b3c4e6;
+  --text-3:        #7285ab;
+  --text-inv:      #060a18;
+  --scrim:         linear-gradient(180deg, rgba(7,11,26,.58) 0%, rgba(7,11,26,.26) 32%, rgba(7,11,26,.84) 78%, #070b1a 100%);
+  --art-blur:      64px;
+  --art-dim:       .58;
+  --shadow-1: 0 1px 2px rgba(0,4,14,.5);
+  --shadow-2: 0 12px 32px -8px rgba(0,4,14,.7);
+  --shadow-3: 0 28px 80px -20px rgba(0,4,14,.85);
+  --grain-op: .05;
+}
+
+/* 暮山 Ember —— 墨褐底 + 琥珀金（适配水墨/国风封面） */
+html[data-theme="ember"] {
+  color-scheme: dark;
+  --bg:            #0d0a07;
+  --bg-veil:       rgba(13,10,7,.72);
+  --surface-1:     rgba(255,205,140,.06);
+  --surface-2:     rgba(255,205,140,.10);
+  --surface-3:     rgba(255,205,140,.15);
+  --surface-solid: #17120c;
+  --glass:         rgba(20,15,10,.62);
+  --glass-strong:  rgba(13,10,7,.86);
+  --line:          rgba(255,214,158,.13);
+  --line-strong:   rgba(255,214,158,.26);
+  --text:          #fbf4e9;
+  --text-2:        #d5c3ab;
+  --text-3:        #97836c;
+  --text-inv:      #160f06;
+  --scrim:         linear-gradient(180deg, rgba(13,10,7,.55) 0%, rgba(13,10,7,.24) 32%, rgba(13,10,7,.84) 78%, #0d0a07 100%);
+  --art-blur:      64px;
+  --art-dim:       .55;
+  --shadow-1: 0 1px 2px rgba(10,5,0,.5);
+  --shadow-2: 0 12px 32px -8px rgba(10,5,0,.7);
+  --shadow-3: 0 28px 80px -20px rgba(10,5,0,.85);
+  --grain-op: .06;
+}
+
+/* 苔原 Verdant —— 墨绿底 + 翡翠 */
+html[data-theme="verdant"] {
+  color-scheme: dark;
+  --bg:            #06100c;
+  --bg-veil:       rgba(6,16,12,.72);
+  --surface-1:     rgba(120,255,200,.06);
+  --surface-2:     rgba(120,255,200,.10);
+  --surface-3:     rgba(120,255,200,.15);
+  --surface-solid: #0b1a14;
+  --glass:         rgba(8,22,17,.62);
+  --glass-strong:  rgba(6,16,12,.86);
+  --line:          rgba(150,255,215,.13);
+  --line-strong:   rgba(150,255,215,.26);
+  --text:          #eefaf4;
+  --text-2:        #adcec0;
+  --text-3:        #6d8d80;
+  --text-inv:      #04140d;
+  --scrim:         linear-gradient(180deg, rgba(6,16,12,.55) 0%, rgba(6,16,12,.24) 32%, rgba(6,16,12,.84) 78%, #06100c 100%);
+  --art-blur:      64px;
+  --art-dim:       .58;
+  --shadow-1: 0 1px 2px rgba(0,10,6,.5);
+  --shadow-2: 0 12px 32px -8px rgba(0,10,6,.7);
+  --shadow-3: 0 28px 80px -20px rgba(0,10,6,.85);
+  --grain-op: .05;
+}
+
+/* 霓虹 Plasma —— 紫红青，演出感 */
+html[data-theme="plasma"] {
+  color-scheme: dark;
+  --bg:            #08060f;
+  --bg-veil:       rgba(8,6,15,.7);
+  --surface-1:     rgba(210,150,255,.07);
+  --surface-2:     rgba(210,150,255,.12);
+  --surface-3:     rgba(210,150,255,.18);
+  --surface-solid: #130c1f;
+  --glass:         rgba(16,10,28,.6);
+  --glass-strong:  rgba(8,6,15,.86);
+  --line:          rgba(225,170,255,.15);
+  --line-strong:   rgba(225,170,255,.28);
+  --text:          #f7f0ff;
+  --text-2:        #cbb8e8;
+  --text-3:        #8e7aab;
+  --text-inv:      #140a1e;
+  --scrim:         linear-gradient(180deg, rgba(8,6,15,.52) 0%, rgba(8,6,15,.2) 34%, rgba(8,6,15,.84) 78%, #08060f 100%);
+  --art-blur:      60px;
+  --art-dim:       .52;
+  --shadow-1: 0 1px 2px rgba(6,0,12,.5);
+  --shadow-2: 0 12px 32px -8px rgba(6,0,12,.72);
+  --shadow-3: 0 28px 80px -20px rgba(6,0,12,.88);
+  --grain-op: .05;
+}
+
+/* 素白 Linen —— 浅色：宣纸 + 墨，验证浅场对比 */
+html[data-theme="linen"] {
+  color-scheme: light;
+  --bg:            #f4f1ea;
+  --bg-veil:       rgba(244,241,234,.72);
+  --surface-1:     rgba(28,26,22,.04);
+  --surface-2:     rgba(28,26,22,.07);
+  --surface-3:     rgba(28,26,22,.11);
+  --surface-solid: #fffdf8;
+  --glass:         rgba(255,253,248,.72);
+  --glass-strong:  rgba(250,247,240,.9);
+  --line:          rgba(28,26,22,.13);
+  --line-strong:   rgba(28,26,22,.26);
+  --text:          #1b1a17;
+  --text-2:        #4a473f;
+  --text-3:        #6b6659;
+  --text-inv:      #fffdf7;
+  --scrim:         linear-gradient(180deg, rgba(244,241,234,.62) 0%, rgba(244,241,234,.34) 32%, rgba(244,241,234,.88) 78%, #f4f1ea 100%);
+  --art-blur:      72px;
+  --art-dim:       .34;
+  --shadow-1: 0 1px 2px rgba(60,52,36,.12);
+  --shadow-2: 0 12px 28px -10px rgba(60,52,36,.24);
+  --shadow-3: 0 24px 64px -22px rgba(60,52,36,.34);
+  --grain-op: .04;
+}
+
+/* ---------- 3. 强调色（叠加在任意主题之上） ---------- */
+html[data-accent="moonlight"] { --a-h:190; --a-s:88%; --a-l:58%; --b-h:220; --b-s:80%; --b-l:66%; }
+html[data-accent="jade"]      { --a-h:158; --a-s:70%; --a-l:48%; --b-h:190; --b-s:76%; --b-l:60%; }
+html[data-accent="amber"]     { --a-h:36;  --a-s:94%; --a-l:56%; --b-h:14;  --b-s:88%; --b-l:60%; }
+html[data-accent="vermilion"] { --a-h:6;   --a-s:88%; --a-l:60%; --b-h:330; --b-s:82%; --b-l:60%; }
+html[data-accent="orchid"]    { --a-h:276; --a-s:84%; --a-l:64%; --b-h:320; --b-s:84%; --b-l:62%; }
+html[data-accent="glacier"]   { --a-h:212; --a-s:92%; --a-l:60%; --b-h:186; --b-s:78%; --b-l:58%; }
+
+/* 强调色派生（暗场：文本提亮；浅场：文本压深，保证 ≥4.5:1） */
+:root {
+  --accent:        hsl(var(--a-h) var(--a-s) var(--a-l));
+  --accent-hi:     hsl(var(--a-h) var(--a-s) 74%);
+  --accent-lo:     hsl(var(--a-h) var(--a-s) 42%);
+  --accent-2:      hsl(var(--b-h) var(--b-s) var(--b-l));
+  --accent-wash:   hsl(var(--a-h) var(--a-s) var(--a-l) / .14);
+  --accent-line:   hsl(var(--a-h) var(--a-s) var(--a-l) / .34);
+  --accent-glow:   0 0 24px hsl(var(--a-h) var(--a-s) var(--a-l) / .40);
+  --accent-glow-lg:0 0 64px hsl(var(--a-h) var(--a-s) var(--a-l) / .30);
+  --on-accent:     #04070a;
+  --accent-text:   var(--accent-hi);
+}
+/* 浅底：强调色必须压到 27% 明度，白字才有 ≥4.5:1；hover 反向变深而非变浅 */
+html[data-theme="linen"] {
+  --accent:        hsl(var(--a-h) var(--a-s) 27%);
+  --accent-hi:     hsl(var(--a-h) var(--a-s) 22%);
+  --accent-lo:     hsl(var(--a-h) var(--a-s) 17%);
+  --accent-2:      hsl(var(--b-h) var(--b-s) 32%);
+  --accent-wash:   hsl(var(--a-h) var(--a-s) 27% / .10);
+  --accent-line:   hsl(var(--a-h) var(--a-s) 27% / .28);
+  --accent-glow:   0 0 18px hsl(var(--a-h) var(--a-s) 27% / .20);
+  --accent-glow-lg:0 0 40px hsl(var(--a-h) var(--a-s) 27% / .14);
+  --wave-glow:     drop-shadow(0 0 6px hsl(var(--a-h) var(--a-s) 27% / .30));
+  --on-accent:     #fffdf7;
+  --accent-text:   var(--accent-lo);
+}
+
+/* ---------- 3b. 状态色（表单校验 / 账户 / 会员 / 设备）----------
+   与强调色同一条派生规则：暗场把色提亮当文本色，浅场压深当文本色，
+   因此 --*-text 一律按正文色对待（须 ≥4.5:1），--*-hi/--*-wash 只用于图形与底纹。 */
+:root {
+  --danger: #f2555a;      --danger-hi: #ff8085;   --danger-text: #ff8085;
+  --danger-wash: rgba(242,85,90,.14); --danger-line: rgba(242,85,90,.36);
+  --on-danger: #1c0507;
+
+  --ok: #3ecf8e;          --ok-hi: #6fe3ad;       --ok-text: #6fe3ad;
+  --ok-wash: rgba(62,207,142,.13);    --ok-line: rgba(62,207,142,.34);
+  --on-ok: #04140d;
+
+  --warn: #e8a33d;        --warn-hi: #f5bd66;     --warn-text: #f5bd66;
+  --warn-wash: rgba(232,163,61,.13);  --warn-line: rgba(232,163,61,.34);
+  --on-warn: #170f04;
+}
+/* 素白：状态色不能沿用暗场的亮值，否则白底上不到 4.5:1 */
+html[data-theme="linen"] {
+  --danger: #b3261e;      --danger-hi: #8f1d17;   --danger-text: #8f1d17;
+  --danger-wash: rgba(179,38,30,.09);  --danger-line: rgba(179,38,30,.30);
+  --on-danger: #fffdf7;
+
+  --ok: #147a4f;          --ok-hi: #0e5c3b;       --ok-text: #0e5c3b;
+  --ok-wash: rgba(20,122,79,.09);      --ok-line: rgba(20,122,79,.28);
+  --on-ok: #f2fbf6;
+
+  --warn: #8a5a12;        --warn-hi: #6d470d;     --warn-text: #6d470d;
+  --warn-wash: rgba(138,90,18,.10);    --warn-line: rgba(138,90,18,.28);
+  --on-warn: #fffaf0;
+}
+
+/* ---------- 4. Component 层 ---------- */
+:root {
+  /* 光环 / 唱片 */
+  --halo-w: 2px;
+  --halo-color: hsl(var(--a-h) var(--a-s) 86% / .92);
+  --halo-glow: 0 0 0 1px hsl(var(--a-h) var(--a-s) 90% / .35),
+               0 0 34px hsl(var(--a-h) var(--a-s) 70% / .45),
+               0 0 90px hsl(var(--a-h) var(--a-s) 60% / .28);
+  --disc-face: var(--n-0);
+  --disc-label: var(--accent);
+
+  /* 波形 */
+  --wave-idle: color-mix(in srgb, var(--text-3) 62%, transparent);
+  --wave-play: var(--accent);
+  --wave-head: var(--accent-hi);
+  --wave-h: 46px;
+  --wave-glow: drop-shadow(0 0 7px hsl(var(--a-h) var(--a-s) var(--a-l) / .55));
+
+  /* 歌词 */
+  --ly-idle: var(--text-3);
+  --ly-near: var(--text-2);
+  --ly-active: var(--text);
+  --ly-glow: 0 0 26px hsl(var(--a-h) var(--a-s) 70% / .35);
+
+  /* 玻璃 chrome */
+  --chrome-bg: var(--glass);
+  --chrome-blur: 22px;
+  --chrome-line: var(--line);
+
+  /* 控件 */
+  --ctl-size: 44px;
+  --ctl-size-lg: 64px;
+  --ctl-bg: transparent;
+  --ctl-fg: var(--text-2);
+  --ctl-hover-bg: var(--surface-2);
+  --ctl-hover-fg: var(--text);
+  --ctl-active-scale: .93;
+  --focus-ring: 2px solid hsl(var(--a-h) var(--a-s) 70% / .9);
+  --focus-ring-offset: 3px;
+
+  /* 列表 */
+  --row-h: 60px;
+  --row-hover: var(--surface-1);
+  --row-active: var(--accent-wash);
+
+  /* 表单 / 账户（认证与个人中心共用一套几何，避免各页各写一档） */
+  --field-h: 46px;
+  --field-bg: var(--surface-1);
+  --field-line: var(--line-strong);
+  --avatar-1: 32px;
+  --avatar-2: 44px;
+  --avatar-3: 64px;
+  --avatar-4: 88px;
+  --menu-bg: var(--glass-strong);
+  --menu-min-w: 196px;
+}
+html[data-theme="linen"] {
+  --halo-color: hsl(var(--a-h) var(--a-s) 30% / .8);
+  --halo-glow: 0 0 0 1px hsl(var(--a-h) var(--a-s) 30% / .28),
+               0 0 26px hsl(var(--a-h) var(--a-s) 40% / .20);
+  --ly-glow: 0 0 18px hsl(var(--a-h) var(--a-s) 40% / .18);
+}
+
+/* ---------- 5. 用户可调开关（由设置面板写入） ---------- */
+html[data-fx="off"] {
+  --chrome-blur: 0px;
+  --art-blur: 40px;
+  --accent-glow: none;
+  --accent-glow-lg: none;
+  --wave-glow: none;
+  --halo-glow: 0 0 0 1px var(--halo-color);
+}
+html[data-density="compact"] { --row-h: 50px; --sp-6: 18px; --sp-8: 24px; }
+html[data-density="roomy"]   { --row-h: 70px; --sp-6: 28px; --sp-8: 40px; }
+
+/* ---------- 6. 无障碍：尊重系统动效偏好 ---------- */
+@media (prefers-reduced-motion: reduce) {
+  :root { --d-fast: 1ms; --d-base: 1ms; --d-slow: 1ms; }
+  *, *::before, *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    /* 过渡时长必须压到 0 而不是 1ms：visibility 是离散插值，只要有非零时长，
+       开合态就在动画中点才翻转，而对话框在加 class 的同一帧就 focus()，
+       元素仍是 hidden 会让焦点落不进去。 */
+    transition-duration: 0s !important;
+    scroll-behavior: auto !important;
+  }
+}
+html[data-motion="off"] *,
+html[data-motion="off"] *::before,
+html[data-motion="off"] *::after {
+  animation-duration: 1ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0s !important;
+}

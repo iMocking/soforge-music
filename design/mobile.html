@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="obsidian" data-accent="moonlight" data-fx="on" data-density="normal" data-motion="on" data-wave="bars">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<title>Soforge Music · 手机端设计稿</title>
+<meta name="description" content="同系列美术风格的手机音乐播放器 UI 设计稿 — 可交互原型：四段标签、壳内登录与「我的」、推送式二级页、可拖拽播放面板、逐字歌词、双形态音浪、主题切换。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles/tokens.css">
+<link rel="stylesheet" href="styles/base.css">
+<link rel="stylesheet" href="styles/player.css">
+<link rel="stylesheet" href="styles/mobile.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%230b0d12'/%3E%3Ccircle cx='16' cy='16' r='5' fill='%234fd1e0'/%3E%3C/svg%3E">
+</head>
+<body class="mbody">
+<a class="skip-link" href="#mScreen">跳到主要内容</a>
+<script src="scripts/sprite.js"></script>
+
+<div class="mframe">
+  <!-- ===================== 机身 ===================== -->
+  <div class="mshell">
+    <div class="mapp" id="mApp">
+
+      <!-- 满版虚化封面：与桌面版同一层结构、同一令牌 -->
+      <div class="stage mstage" aria-hidden="true">
+        <div class="stage__art"  id="mArtA"></div>
+        <div class="stage__art2" id="mArtB"></div>
+        <div class="stage__scrim"></div>
+        <div class="stage__mesh"></div>
+        <div class="stage__grain"></div>
+      </div>
+
+      <!-- 状态栏（等比拟真：真实时间 + 三枚系统图标） -->
+      <div class="mstatus" aria-hidden="true">
+        <span class="mstatus__time" id="mClock">9:41</span>
+        <span class="mstatus__sys">
+          <svg aria-hidden="true"><use href="#i-signal"/></svg><svg aria-hidden="true"><use href="#i-wifi"/></svg><svg aria-hidden="true"><use href="#i-battery"/></svg>
+        </span>
+      </div>
+
+      <!-- ============ 标签页内容（发现 / 乐库 / 队列） ============ -->
+      <main class="mscreen" id="mScreen">
+
+        <section class="mpanel is-on" id="mPanel-discover" role="tabpanel" aria-label="发现" tabindex="-1">
+          <header class="mpanel__head">
+            <div>
+              <p class="mpanel__kick">DISCOVER · 发现</p>
+              <h1 class="mpanel__h">今夜在听</h1>
+            </div>
+            <button class="icon-btn" id="mSearch" aria-label="搜索" title="搜索">
+              <svg aria-hidden="true"><use href="#i-search"/></svg>
+            </button>
+          </header>
+
+          <article class="mhero" id="mHero">
+            <div class="mhero__art"><img id="mHeroArt" src="assets/art/cover-mist.jpg" alt="专辑《万妖图录》封面：雾中山瀑前撑油纸伞的白衣女子"></div>
+            <div class="mhero__b">
+              <p class="mhero__kick"><svg aria-hidden="true"><use href="#i-sparkle"/></svg>编辑精选</p>
+              <h2 class="mhero__t">万妖图录</h2>
+              <p class="mhero__m">姜月初 · 2026 · 国风管弦</p>
+              <div class="mhero__act">
+                <button class="btn btn--primary" id="mHeroPlay"><svg aria-hidden="true"><use href="#i-play"/></svg><span>播放全专</span></button>
+                <button class="icon-btn" id="mHeroLike" aria-label="收藏专辑《万妖图录》" title="收藏"><svg aria-hidden="true"><use href="#i-heart"/></svg></button>
+              </div>
+            </div>
+          </article>
+
+          <div class="msec-head"><h3 class="msec-h">歌单</h3><span class="msec-hint">横滑</span></div>
+          <div class="mrail" id="mPlaylists" role="list"></div>
+
+          <div class="msec-head"><h3 class="msec-h">最近播放</h3></div>
+          <div class="mlist" id="mRecent" role="list"></div>
+        </section>
+
+        <section class="mpanel" id="mPanel-library" role="tabpanel" aria-label="音乐库" tabindex="-1" hidden>
+          <header class="mpanel__head">
+            <div>
+              <p class="mpanel__kick">LIBRARY · 乐库</p>
+              <h1 class="mpanel__h">音乐库</h1>
+            </div>
+            <label class="msel">
+              <span class="visually-hidden">曲目排序方式</span>
+              <select id="mLibSort" class="msel__el">
+                <option value="default">默认</option>
+                <option value="title">曲名</option>
+                <option value="dur">时长</option>
+                <option value="quality">音质</option>
+              </select>
+              <svg aria-hidden="true"><use href="#i-chevron-down"/></svg>
+            </label>
+          </header>
+
+          <div class="msec-head"><h3 class="msec-h">专辑</h3><span class="msec-hint" id="mAlbumCount">4 张</span></div>
+          <div class="mgrid" id="mAlbums" role="list"></div>
+
+          <div class="msec-head"><h3 class="msec-h">全部曲目</h3><span class="msec-hint" id="mTrackCount">8 首</span></div>
+          <div class="mlist" id="mTracks" role="list"></div>
+        </section>
+
+        <section class="mpanel" id="mPanel-queue" role="tabpanel" aria-label="播放队列" tabindex="-1" hidden>
+          <header class="mpanel__head">
+            <div>
+              <p class="mpanel__kick">QUEUE · 列队</p>
+              <h1 class="mpanel__h">播放队列</h1>
+            </div>
+            <label class="msel">
+              <span class="visually-hidden">队列排序方式</span>
+              <select id="mQueueSort" class="msel__el">
+                <option value="default">播放顺序</option>
+                <option value="quality">按音质</option>
+                <option value="dur">按时长</option>
+              </select>
+              <svg aria-hidden="true"><use href="#i-chevron-down"/></svg>
+            </label>
+          </header>
+          <div class="mqbar">
+            <p class="mqbar__sum" id="mQueueSum">8 首 · 共 34 分钟</p>
+            <div class="mqbar__act">
+              <button class="btn btn--quiet" id="mQueueSleep"><svg aria-hidden="true"><use href="#i-clock"/></svg><span>睡眠定时</span></button>
+              <button class="btn btn--quiet" id="mQueueClear"><svg aria-hidden="true"><use href="#i-trash"/></svg><span>清空</span></button>
+            </div>
+          </div>
+          <div class="mlist" id="mQueue" role="list"></div>
+          <div class="empty" id="mQueueEmpty" hidden>
+            <svg aria-hidden="true"><use href="#i-queue"/></svg>
+            <p>队列已清空，播放会停在这里。</p>
+            <button class="btn btn--primary" id="mQueueRestore"><svg aria-hidden="true"><use href="#i-disc"/></svg><span>恢复演示队列</span></button>
+          </div>
+        </section>
+
+        <!-- ============ 我的（登录态由 mobile.js 按 soforge-music-auth-v1 渲染） ============ -->
+        <section class="mpanel" id="mPanel-me" role="tabpanel" aria-label="我的" tabindex="-1" hidden>
+          <header class="mpanel__head">
+            <div>
+              <p class="mpanel__kick">PROFILE · 我的</p>
+              <h1 class="mpanel__h">我的</h1>
+            </div>
+            <button class="icon-btn mbell" id="mMeBell" aria-label="通知中心" title="通知中心">
+              <svg aria-hidden="true"><use href="#i-bell"/></svg>
+              <span class="badge badge--count" id="mMeBellCount" hidden>0</span>
+            </button>
+          </header>
+          <div class="mme" id="mMeInner"></div>
+        </section>
+      </main>
+
+      <!-- ============ 收起态迷你条 ============ -->
+      <div class="mmini" id="mMini" role="button" tabindex="0" aria-label="展开播放面板" aria-expanded="false">
+        <span class="mmini__art"><img id="mMiniArt" src="assets/art/cover-mist.jpg" alt=""></span>
+        <span class="mmini__txt">
+          <span class="mmini__t" id="mMiniTitle">云海尽处</span>
+          <span class="mmini__a" id="mMiniArtist">姜月初</span>
+        </span>
+        <span class="mmini__acts">
+          <button class="icon-btn icon-btn--sm" id="mMiniPrev" aria-label="上一首"><svg aria-hidden="true"><use href="#i-prev"/></svg></button>
+          <button class="icon-btn icon-btn--sm" id="mMiniPlay" aria-label="暂停"><svg aria-hidden="true"><use href="#i-pause"/></svg></button>
+          <button class="icon-btn icon-btn--sm" id="mMiniNext" aria-label="下一首"><svg aria-hidden="true"><use href="#i-next"/></svg></button>
+        </span>
+        <span class="mmini__prog" id="mMiniProg" aria-hidden="true"></span>
+      </div>
+
+      <!-- ============ 底部标签栏 ============ -->
+      <nav class="mtabs" role="tablist" aria-label="主要页面">
+        <button class="mtab" role="tab" data-tab="discover" aria-selected="true" aria-controls="mPanel-discover" id="mTab-discover">
+          <svg aria-hidden="true"><use href="#i-sparkle"/></svg><span>发现</span>
+        </button>
+        <button class="mtab" role="tab" data-tab="library" aria-selected="false" aria-controls="mPanel-library" id="mTab-library" tabindex="-1">
+          <svg aria-hidden="true"><use href="#i-library"/></svg><span>乐库</span>
+        </button>
+        <button class="mtab" role="tab" data-tab="queue" aria-selected="false" aria-controls="mPanel-queue" id="mTab-queue" tabindex="-1">
+          <svg aria-hidden="true"><use href="#i-queue"/></svg><span>队列</span>
+        </button>
+        <button class="mtab" role="tab" data-tab="me" aria-selected="false" aria-controls="mPanel-me" id="mTab-me" tabindex="-1">
+          <svg aria-hidden="true"><use href="#i-user"/></svg><span>我的</span>
+        </button>
+      </nav>
+
+      <!-- ============ 播放面板（可拖拽展开 / 收起） ============ -->
+      <section class="mplayer" id="mPlayer" role="dialog" aria-modal="false" aria-label="正在播放" tabindex="-1">
+        <div class="mplayer__grab" id="mGrab" role="slider" tabindex="0"
+             aria-label="播放面板高度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <span class="mplayer__bar" aria-hidden="true"></span>
+        </div>
+
+        <header class="mplayer__nav">
+          <button class="icon-btn" id="mCollapse" aria-label="收起播放面板" title="收起">
+            <svg aria-hidden="true"><use href="#i-chevron-down"/></svg>
+          </button>
+          <div class="mplayer__ctx">
+            <p class="mplayer__kick">NOW PLAYING</p>
+            <p class="mplayer__album" id="mAlbumName">万妖图录</p>
+          </div>
+          <button class="icon-btn" id="mLookOpen" aria-label="外观设置" title="外观">
+            <svg aria-hidden="true"><use href="#i-palette"/></svg>
+          </button>
+          <button class="icon-btn" id="mMore" aria-label="更多操作" title="更多">
+            <svg aria-hidden="true"><use href="#i-more"/></svg>
+          </button>
+        </header>
+
+        <!-- 两页：封面 / 歌词，竖向滑动 -->
+        <div class="mpages" id="mPages">
+          <section class="mpage" data-page="0">
+            <div class="mart" id="mArtCard">
+              <span class="mart__ring" aria-hidden="true"></span>
+              <img class="mart__img" id="mArtImg" src="assets/art/cover-mist.jpg" alt="当前曲目封面">
+              <span class="mart__spec" id="mSpecChips">
+                <span class="chip chip--lossless">FLAC</span>
+                <span class="chip">24bit / 96kHz</span>
+              </span>
+            </div>
+
+            <div class="mmeta">
+              <div class="mmeta__main">
+                <h2 class="mmeta__t" id="mTitle">云海尽处</h2>
+                <p class="mmeta__a" id="mArtist">姜月初 · 万妖图录</p>
+              </div>
+              <button class="icon-btn" id="mLike" aria-pressed="true" aria-label="取消收藏" title="收藏 (H)">
+                <svg aria-hidden="true"><use href="#i-heart-fill" id="mLikeIcon"/></svg>
+              </button>
+              <button class="icon-btn" id="mDl" aria-label="下载到本机" title="下载">
+                <svg aria-hidden="true"><use href="#i-download"/></svg>
+              </button>
+            </div>
+
+            <!-- 音浪：与桌面版共用同一套 .wave__* 规则与双形态轴 -->
+            <div class="wave mwave" id="mWave" role="slider" tabindex="0" aria-label="播放进度"
+                 aria-valuemin="0" aria-valuemax="252" aria-valuenow="0" aria-valuetext="0 分 00 秒，共 4 分 12 秒">
+              <div class="wave__bars" id="mWaveBars" aria-hidden="true"></div>
+              <svg class="wave__line" id="mWaveLine" viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
+                <defs><clipPath id="mWaveClip"><rect id="mWaveClipRect" x="0" y="0" width="0" height="100"/></clipPath></defs>
+                <g class="wave__breath">
+                  <path id="mWavePathIdle" class="wave__path wave__path--idle" d=""/>
+                  <g clip-path="url(#mWaveClip)">
+                    <path id="mWavePathPlay" class="wave__path wave__path--play" d=""/>
+                  </g>
+                </g>
+                <line id="mWaveHeadBar" class="wave__headbar" x1="0" y1="8" x2="0" y2="92"/>
+                <circle id="mWaveHead" class="wave__head" cx="0" cy="50" r="3.6"/>
+              </svg>
+              <div class="wave__hover-tip" id="mWaveTip">0:00</div>
+              <div class="wave__times">
+                <span class="cur" id="mTimeCur">0:00</span>
+                <span id="mTimeRem">-4:12</span>
+              </div>
+            </div>
+
+            <div class="mtransport">
+              <button class="icon-btn" id="mShuffle" aria-pressed="false" aria-label="随机播放" title="随机 (S)">
+                <svg aria-hidden="true"><use href="#i-shuffle"/></svg>
+              </button>
+              <button class="icon-btn skip-btn" id="mPrev" aria-label="上一首">
+                <svg aria-hidden="true"><use href="#i-prev"/></svg>
+              </button>
+              <button class="play-btn" id="mPlay" aria-label="暂停" title="播放 / 暂停">
+                <svg class="ico-play" aria-hidden="true"><use href="#i-play"/></svg>
+                <svg class="ico-pause" aria-hidden="true"><use href="#i-pause"/></svg>
+              </button>
+              <button class="icon-btn skip-btn" id="mNext" aria-label="下一首">
+                <svg aria-hidden="true"><use href="#i-next"/></svg>
+              </button>
+              <button class="icon-btn" id="mRepeat" aria-label="循环模式：列表循环" title="循环">
+                <svg aria-hidden="true"><use href="#i-repeat"/></svg>
+              </button>
+            </div>
+
+            <div class="mvolume">
+              <button class="icon-btn icon-btn--sm" id="mMute" aria-label="静音" title="静音">
+                <svg aria-hidden="true"><use href="#i-volume"/></svg>
+              </button>
+              <div class="slider mvol" id="mVol" role="slider" tabindex="0" aria-label="音量"
+                   aria-valuemin="0" aria-valuemax="100" aria-valuenow="72">
+                <div class="slider__rail"><div class="slider__fill"></div></div>
+                <div class="slider__knob"></div>
+              </div>
+              <span class="mvolume__v mono" id="mVolVal">72</span>
+            </div>
+
+            <div class="mtools">
+              <button class="icon-btn" id="mWaveToggle" aria-label="音浪形态：竖条" title="音浪形态">
+                <svg aria-hidden="true"><use href="#i-waveform" id="mWaveToggleIcon"/></svg>
+              </button>
+              <button class="icon-btn" id="mPageNext" aria-label="切到歌词页" title="歌词">
+                <svg aria-hidden="true"><use href="#i-lyrics"/></svg>
+              </button>
+              <button class="icon-btn" id="mShare" aria-label="分享当前曲目" title="分享">
+                <svg aria-hidden="true"><use href="#i-share"/></svg>
+              </button>
+              <span class="mtools__note">空间音频 · 已开启</span>
+            </div>
+          </section>
+
+          <section class="mpage" data-page="1">
+            <div class="mly-head">
+              <div class="seg" role="group" aria-label="歌词模式">
+                <button data-lymode="karaoke" aria-pressed="true">逐字</button>
+                <button data-lymode="line" aria-pressed="false">逐行</button>
+                <button data-lymode="static" aria-pressed="false">静态</button>
+              </div>
+              <span class="mly-head__hint">点歌词可跳转</span>
+            </div>
+            <div class="mlyric" id="mLyric"></div>
+            <p class="mlyric__foot">原创演示词 · 时间轴为设计稿模拟，未接真实音频</p>
+          </section>
+        </div>
+
+        <div class="mpager" role="group" aria-label="播放面板页签">
+          <button class="mpager__dot is-on" data-page="0" aria-label="封面页" aria-current="true"></button>
+          <button class="mpager__dot" data-page="1" aria-label="歌词页"></button>
+        </div>
+      </section>
+
+      <!-- ============ 外观面板（底部弹层，与桌面抽屉同一批轴） ============ -->
+      <div class="backdrop" id="mBackdrop"></div>
+      <section class="mlook" id="mLook" role="dialog" aria-modal="true" aria-label="外观设置" tabindex="-1" aria-hidden="true">
+        <header class="sheet__head">
+          <div>
+            <p class="mpanel__kick">APPEARANCE · 外观</p>
+            <h2 class="sheet__title">外观设置</h2>
+          </div>
+          <button class="icon-btn" id="mLookClose" aria-label="关闭外观设置"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
+        </header>
+        <div class="mlook__body">
+          <div class="sheet__group">
+            <p class="sheet__legend">主题 · Theme</p>
+            <div class="mthemes" id="mThemes" role="group" aria-label="主题"></div>
+          </div>
+          <div class="sheet__group">
+            <p class="sheet__legend">强调色 · Accent</p>
+            <div class="maccents" id="mAccents" role="group" aria-label="强调色"></div>
+          </div>
+          <div class="sheet__group">
+            <p class="sheet__legend">音浪形态 · Waveform</p>
+            <div class="seg" role="group" aria-label="音浪形态">
+              <button data-wave="bars" aria-pressed="true">竖条</button>
+              <button data-wave="line" aria-pressed="false">波浪线</button>
+            </div>
+          </div>
+          <div class="sheet__group">
+            <p class="sheet__legend">歌词模式 · Lyrics</p>
+            <div class="seg" role="group" aria-label="歌词模式">
+              <button data-lymode="karaoke" aria-pressed="true">逐字</button>
+              <button data-lymode="line" aria-pressed="false">逐行</button>
+              <button data-lymode="static" aria-pressed="false">静态</button>
+            </div>
+          </div>
+          <div class="sheet__group">
+            <p class="sheet__legend">密度 · Density</p>
+            <div class="seg" role="group" aria-label="列表密度">
+              <button data-density="compact" aria-pressed="false">紧凑</button>
+              <button data-density="normal" aria-pressed="true">标准</button>
+              <button data-density="roomy" aria-pressed="false">宽松</button>
+            </div>
+          </div>
+          <div class="sheet__group">
+            <p class="sheet__legend">背景虚化 · Blur <span class="mono" id="mBlurVal">64%</span></p>
+            <div class="slider mvol" id="mBlur" role="slider" tabindex="0" aria-label="背景虚化强度"
+                 aria-valuemin="0" aria-valuemax="100" aria-valuenow="64">
+              <div class="slider__rail"><div class="slider__fill"></div></div>
+              <div class="slider__knob"></div>
+            </div>
+          </div>
+          <div class="sheet__group">
+            <button class="switch" id="mSwPhoto" role="switch" aria-checked="true">
+              <span class="switch__label">写真模式（圆角满版封面）</span>
+              <span class="switch__track"><span class="switch__thumb"></span></span>
+            </button>
+            <button class="switch" id="mSwFx" role="switch" aria-checked="true">
+              <span class="switch__label">光效（光环 / 颗粒 / 辉光）</span>
+              <span class="switch__track"><span class="switch__thumb"></span></span>
+            </button>
+            <button class="switch" id="mSwMotion" role="switch" aria-checked="false">
+              <span class="switch__label">减少动效</span>
+              <span class="switch__track"><span class="switch__thumb"></span></span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ 推送式二级页（导航栈：一层一个 .mnav，由 mobile.js 克隆 #mNav 模板压栈） ============ -->
+      <div class="mpush" id="mPush" hidden>
+        <section class="mnav" id="mNav" role="dialog" aria-modal="true" aria-label="二级页面" tabindex="-1" hidden>
+          <header class="mnav__bar">
+            <button class="icon-btn mnav__back" type="button" data-nav-back aria-label="返回上一层">
+              <svg aria-hidden="true"><use href="#i-chevron-left"/></svg>
+            </button>
+            <div class="mnav__ctx">
+              <p class="mnav__kick">SOFORGE · 二级页</p>
+              <h2 class="mnav__h">标题</h2>
+            </div>
+            <div class="mnav__acts"></div>
+          </header>
+          <div class="mnav__body"></div>
+        </section>
+      </div>
+
+      <!-- ============ 曲目更多操作（底部弹层，与外观抽屉共用 #mBackdrop） ============ -->
+      <section class="msheet" id="mSheet" role="dialog" aria-modal="true" aria-labelledby="mSheetTitle" tabindex="-1" hidden>
+        <header class="sheet__head">
+          <span class="msheet__who">
+            <span class="msheet__art"><img id="mSheetArt" src="assets/art/cover-mist.jpg" alt=""></span>
+            <span class="msheet__txt">
+              <span class="msheet__t" id="mSheetTitle">云海尽处</span>
+              <span class="msheet__d" id="mSheetMeta">姜月初 · 万妖图录</span>
+            </span>
+          </span>
+          <button class="icon-btn" type="button" id="mSheetClose" data-close aria-label="关闭更多操作">
+            <svg aria-hidden="true"><use href="#i-close"/></svg>
+          </button>
+        </header>
+        <div class="msheet__body" id="mSheetBody"></div>
+      </section>
+
+      <!-- ============ 退出登录确认（沿用 base.css .dialog） ============ -->
+      <div class="dialog" id="mOutDialog" role="dialog" aria-modal="true" aria-labelledby="mOutTitle" aria-describedby="mOutBody" hidden>
+        <button class="icon-btn icon-btn--sm dialog__close" type="button" data-close aria-label="关闭">
+          <svg aria-hidden="true"><use href="#i-close"/></svg>
+        </button>
+        <h2 class="dialog__title" id="mOutTitle">退出登录？</h2>
+        <p class="dialog__body" id="mOutBody">本机的队列、收藏与外观偏好会留在原处，云端的播放记录与下载清单需要同步，退出后不再更新。</p>
+        <div class="dialog__foot">
+          <button class="btn btn--quiet" type="button" data-close>再想想</button>
+          <button class="btn btn--danger" type="button" id="mOutYes" data-autofocus>退出登录</button>
+        </div>
+      </div>
+
+      <div class="toast-wrap mtoast" id="mToastWrap" aria-live="polite"></div>
+      <div class="visually-hidden" id="mLive" role="status" aria-live="polite"></div>
+    </div>
+  </div>
+
+  <!-- ===================== 桌面端说明栏 ===================== -->
+  <aside class="mside" aria-label="设计说明">
+    <p class="mside__kick">MOBILE PROTOTYPE · 同系列手机端</p>
+    <h2 class="mside__h">手机播放器设计稿</h2>
+    <p class="mside__d">与桌面版共用同一套三层令牌（<span class="mono">tokens.css</span>）、同一枚图标精灵与同一批封面美术；
+      新增的是机身、竖向滑动的播放面板、底部标签栏与手势。手机上看本页时机身会铺满屏幕，此栏落在下方。</p>
+
+    <div class="mside__grp">
+      <p class="mside__legend">屏幕 · 直接跳转</p>
+      <div class="mside__btns">
+        <button data-goto="discover">发现</button>
+        <button data-goto="library">乐库</button>
+        <button data-goto="queue">队列</button>
+        <button data-goto="me">我的</button>
+        <button data-goto="player">播放（展开）</button>
+        <button data-goto="look">外观面板</button>
+      </div>
+    </div>
+
+    <div class="mside__grp">
+      <p class="mside__legend">身份 / 二级页 · 推送栈</p>
+      <div class="mside__btns">
+        <button data-goto="search">搜索页</button>
+        <button data-goto="login">登录页</button>
+        <button data-goto="settings">设置页</button>
+        <button data-goto="dl">下载管理</button>
+        <button data-goto="about">关于页</button>
+        <button data-goto="actions">曲目操作</button>
+      </div>
+      <div class="mside__btns">
+        <button data-auth="in">置为已登录</button>
+        <button data-auth="out">置为未登录</button>
+      </div>
+    </div>
+
+    <div class="mside__grp">
+      <p class="mside__legend">主题 / 强调色</p>
+      <div class="mside__btns" id="mSideThemes"></div>
+      <div class="maccents maccents--side" id="mSideAccents"></div>
+    </div>
+
+    <div class="mside__grp">
+      <p class="mside__legend">手势</p>
+      <ul class="mside__list">
+        <li><span>拖动面板头部 / 把手</span><span class="mono">下滑收起 · 上滑展开</span></li>
+        <li><span>面板内竖滑</span><span class="mono">封面 ⇄ 歌词</span></li>
+        <li><span>封面上横滑</span><span class="mono">上一首 / 下一首</span></li>
+        <li><span>音浪条</span><span class="mono">点按与拖动跳转</span></li>
+        <li><span>二级页</span><span class="mono">顶栏返回 · Esc · 系统返回键</span></li>
+        <li><span>键盘</span><span class="mono">Space ← → T W L 1 2 3 4 Esc</span></li>
+      </ul>
+    </div>
+
+    <p class="mside__note">触摸目标除分页点（44×30，同排有 44×44 翻页按钮与竖滑手势）外均 ≥ 44×44，
+      安全区按 <span class="mono">env(safe-area-inset-*)</span> 留白，
+      暂停与「减少动效」都会定格音浪。空队列、空播放记录、骨架屏、下载失败重试、未登录态在同一页可达。
+      推送层打开时用 <span class="mono">inert</span> 加 <span class="mono">aria-hidden</span> 让标签栏与列表退出 Tab 序列；
+      登录态另存 <span class="mono">soforge-music-auth-v1</span>，与外观轴 <span class="mono">soforge-music-design-v1</span> 互不覆盖。</p>
+    <div class="mside__links">
+      <a class="btn btn--ghost" href="index.html"><svg aria-hidden="true"><use href="#i-chevron-left"/></svg><span>桌面版原型</span></a>
+      <a class="btn btn--ghost" href="auth.html"><svg aria-hidden="true"><use href="#i-user-plus"/></svg><span>整页登录 / 注册</span></a>
+      <a class="btn btn--ghost" href="showcase.html"><svg aria-hidden="true"><use href="#i-sparkle"/></svg><span>规范总览板</span></a>
+      <a class="btn btn--ghost" href="README.md"><svg aria-hidden="true"><use href="#i-list"/></svg><span>设计说明</span></a>
+    </div>
+  </aside>
+</div>
+
+<script src="scripts/data.js"></script>
+<script src="scripts/forms.js"></script>
+<script src="scripts/mobile.js"></script>
+</body>
+</html>
