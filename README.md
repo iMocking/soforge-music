@@ -4,6 +4,8 @@
 
 前后端实施进度、上线缺口的逐项评估见 [docs/implementation-status.md](docs/implementation-status.md)（2026-12-28 盘点，含本轮实机探针读数与本 README 的更正项）。
 
+[AGENTS.md](AGENTS.md) 是给编码代理的操作约定——确切命令（含聚焦跑与后端起法）、仓库特有陷阱、调试路线、提交与推送边界。人读也无妨：命令与安全边界以那里为准（那份要求随改随修），产品说明、接口清单、端口表仍以本文为准。
+
 ## 技术栈
 
 - React 19 + React DOM 19 + React Router 7 data router（`createBrowserRouter` + `RouterProvider`）+ Vue Router 风格集中式路由表（`/` 与 `/showcase`）
@@ -21,6 +23,8 @@
 ├── package.json              # 根：npm workspaces + 统一脚本（-w @soforge/web 委托）
 ├── package-lock.json
 ├── README.md
+├── AGENTS.md                 # 编码代理的操作约定：命令、陷阱、边界（分工见开头）
+├── docs/implementation-status.md  # 前后端完成度与上线缺口的逐项盘点
 ├── docker-compose.yml        # 本机依赖：PG + Redis + RustFS（启动顺序写在文件头部）
 ├── .env.example              # 凭据注入模板：cp 成 .env，cmd/api 自动读（.gitignore 已忽略 .env）
 ├── design/                   # 唯一事实来源（未修改）
