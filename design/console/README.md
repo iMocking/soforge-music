@@ -187,5 +187,7 @@ cd design && npx serve .        # 然后开 http://localhost:3000/console/index.
   跨窗口只能改 hash 不能 `pushState`，所以视图切换走 hash。
 - 实连模式要真后端与 CORS 放行；PG / Redis / RustFS 任一缺席时对应接口 503 属预期，界面按 `/healthz` 的
   `deps` 逐项说明，不整体伪装成健康。
-- 这份稿子不落地成 `apps/console` 的实现，也不改 `apps/console` 现有工程；`design/README.md` 由播放器那一面
-  维护，本文件只讲后台。
+- 这份稿子已于 2026-12-28 落地成 `apps/console` 的 React 实现（`npm run dev -w soforge-console`，端口取
+  `config` 的 `app.adminport`，默认 9003）；本文件仍只讲稿子，`design/README.md` 由播放器那一面维护。
+  落地侧对稿子的九处有意修正、两处样式层补充与窄档继承来的两处已知问题，记在 `apps/console/README.md`
+  与根 `README.md`「对旧设计稿脚本的有意修正」。

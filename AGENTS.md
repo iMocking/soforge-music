@@ -20,6 +20,7 @@
 
 ```bash
 npm run dev                    # apps/web @ 9001（= config 的 app.webport）
+npm run dev:all                # 并行起 cmd/api + apps/web + apps/console（scripts/dev-all.mjs；任一端退出三端一起停；不代跑 docker / -migrate）
 npm run test                   # 委托 -w @soforge/web 的 vitest run（单次，非 watch）
 npm run typecheck              # tsc --noEmit，只覆盖 web
 npm run lint                   # eslint 9 flat config，只覆盖 web
@@ -47,6 +48,7 @@ go build ./... && go vet ./... && go test ./internal/...
 
 ```bash
 npm run dev -w soforge-console    # 真实包名是 soforge-console（不是 @soforge/admin）
+npm run dev:console               # 同上一条，dev:all 的 [console] 腿用的就是它
 ```
 
 它声明的 `oxlint@^1.98` / `typescript@~7.1` / `vite@^8.4` 都没装过：`node_modules/.bin` 里没有 `oxlint`，根上链的是 web 那套（TS 5.9.3、Vite 7.3.8），lock 里只有 `apps/console` 的 workspace 条目而没有它的依赖。所以 `npm run lint -w soforge-console` 现在必失败，`npm run dev -w soforge-console` 照起（实测 `localhost:9003` 回 200，吃根上的 Vite 7）；补齐要跑 `npm install`，那会重写根 lock——先问。`tsc -b` 在 `apps/console` 里目前用根上的 TS 5.9 过（0 诊断）。

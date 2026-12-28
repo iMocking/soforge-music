@@ -177,9 +177,9 @@ npm run test -w @soforge/web        # Test Files 25 passed / Tests 489 passed / 
 
 **这里有一个必须点名的反差**：489 个测试里有相当一部分在测"登录后的收藏对齐""401 时清 token 重试""游客期一个请求都不发"——而生产代码里没有任何地方能把 token 放进去。测试覆盖了一条真机上永远走不到的路径。
 
-### 4.7 另外三个"端"：都不存在
+### 4.7 另外三个"端"：console 已落地，移动端与 PWA 仍无
 
-- `apps/console`：480 行，`src/App.tsx` 是**原封不动的 `npm create vite` 模板**（`useState` 计数器 + React/Vite logo + "Edit src/App.tsx and save to test HMR" + 官方外链），无 `fetch`、无路由、无 API 客户端、无测试脚本。唯一 bespoke 的东西是 `vite.config.ts` 会读 `config/` 的端口并把 `/api` 代理到 9000——意图是后台，动手只到 dev server。`apps/console/node_modules` 是空目录，说明从没装过。
+- `apps/console`：**2026-12-28 由 `design/console/` 整份移植成 React 实现**（此前是原封不动的 `npm create vite` 模板）。`src/` 35 个文件：32 个 `.ts`/`.tsx` 共 4157 行、三份样式层副本 1748 行（`tokens` 383 / `base` 758 / `console` 607，只往末尾追加两处）。八个视图（总览 / 入库 / 曲库 / 音源 / 用户与角色 / 请求诊断 / 能力缺口 / 外观与连接）、抽屉与三个对话框、hash 路由、外部 store、自写焦点环——全部零新增依赖。实连模式自动消费的只有 `/healthz`、`/readyz`、`/api/v1/stats`（设了令牌时多读一条 `/api/v1/sources`），三条 admin 端点要在「请求诊断」里手动发；默认演示模式一条请求都不发，没有端点的动作是 `aria-disabled` + 缺口编号 + 说明提示，不做假成功。仍**没有测试脚本**，类型检查随 `tsc -b`；dev server 实测只绑 `[::1]:9003`。偏离清单见 `apps/console/README.md` 与根 README「对旧设计稿脚本的有意修正」。
 - 移动端：根 `package.json` 的 `dev:desktop` / `dev:admin` 指向 `@soforge/desktop` / `@soforge/admin` 两个不存在的 workspace；`config` 里 `mobileport: 9002` / `desktopport: 9004` 是无人监听的空槽位。`apps/` 下只有 `console` 和 `web`。
 - PWA：无 `public/`、无 manifest、无 service worker，生产构建是纯静态 SPA（部署需自己配 SPA 回退）。无 i18n，文案硬编码 zh-CN。
 
@@ -195,7 +195,7 @@ npm run test -w @soforge/web        # Test Files 25 passed / Tests 489 passed / 
 | `GET /search`（桥接函数 `searchTracks` 已存在） | ❌ 只有 api.test 自己调用 | 搜索按钮只弹 toast |
 | `GET /sources` | ❌ | 前端无法告知用户音源与条款 |
 | `GET /me`、`GET /stats` | ❌ | 无账号态展示 |
-| `POST /admin/ingest`、`GET /admin/tracks`、`POST /admin/users/:id/role` | ❌（console 是空模板） | 后台不存在 |
+| `POST /admin/ingest`、`GET /admin/tracks`、`POST /admin/users/:id/role` | `apps/console` 存在（八视图 + 端点真值表），但三条都是 ❌ 自动接线：只有「请求诊断」探针在实连模式下手动发；入库面板的「入库这一条」两种模式都是本地模拟（稿子行为） | 后台界面不再缺位，写路径仍未接通——`GET /admin/tracks` 返回真列表，但曲库表的「重读」发的是三条只读端点，标题与实发不一致这件事已写进 console 的偏离表 |
 
 **最关键的一条，值得单独说**：`src/lib/api.ts:69` 导出的 `setToken()` 在生产代码里没有任何调用者——本轮 grep 全量确认，只有 `.test.ts` 文件在调它，以及 `api.ts:79` 的 `clearToken()` 内部调了一次空串。也就是说，用户在这个 Web 界面上**没有任何办法登录**，`localStorage['soforge.token']` 永远是空的，`authStateOf()` 永远报未登录，于是收藏云同步的状态机永远停在 `local-only`。后端那套邮箱验证码 + Casbin + favorites 落库是我本轮实测通过的（真拿到 256 字符 token、真 POST 出一条收藏），但前端没有把那扇门推开。
 

@@ -96,6 +96,8 @@
 npm install          # 安装全部 workspace 依赖（生成/更新根 package-lock.json）
 npm run gen:audio    # 本地合成 8 条免版权 mp3 + 振幅包络（详见「真实播放」）
 npm run dev          # 启动 Web 开发服务器；端口读自 config/ 的 app.webport（config.local.yaml 优先，当前 9001）
+npm run dev:all      # 同时启动 API + Web + Console（scripts/dev-all.mjs；日志带 [api]/[web]/[console] 前缀，Ctrl+C 三端一起退）
+npm run dev:console  # 只启动运营后台（apps/console；端口读自 config/ 的 app.adminport，当前 9003，旧键名 consoleport 仍兼容）
 npm run start        # 同 dev
 npm run build        # tsc --noEmit && vite build（产物在 apps/web/dist）
 npm run preview      # 预览生产构建（同一端口）
@@ -252,6 +254,19 @@ Go 侧 `App` 只声明 `apiport` / `webport` / `adminport` 三个字段，`mobil
 - **歌词滚动/预览居中**：当前行变化、seek、切歌、切歌词模式、进入歌词页均触发滚动；预览列在切换歌词开关、窗口尺寸变化后重新居中。
 - 其它小修：样式细节（`aria-label`、图标/激活态同步）、toast 卸载时清理定时器、占位链接阻止默认并给提示、收藏/播放等状态播报写入 `aria-live`。
 - **视图 tab 可访问名**：≤720 断点 `.segmented__btn span` 被隐藏后，四个视图 tab（正在播放/歌词/队列/音乐库）失去可访问名称（读屏与 `getByRole('tab', {name})` 均无法命中）；现为 tab 按钮补 `aria-label`，图标态与文字态都可命名（`TopBar.tsx`）。
+
+后台（`apps/console`，2026-12-28 由 `design/console/scripts/console.js` 等稿子整份移植）侧的修正——逐项对照表与实测读数在 `apps/console/README.md`：
+
+- **遮罩点击补上标记声明的意图**：`design/console/index.html:32` 给 `.backdrop` 写了 `data-close`，但 `design/scripts/forms.js:149-151` 的 `[data-close]` 监听器装在浮层内部，点遮罩没有任何反应；`App.tsx:130` 给遮罩接上 `onClick` 收起当前浮层，Esc 与浮层内按钮的路径不变。
+- **候选行「填入」按真实拒绝原因分句**：稿子把所有 `aria-disabled` 一律路由到「后端无端点」的兜底文案，条款禁止的 itunes / meting 行也说这句；`views/Ingest.tsx` 改说「条款禁止整段转存」或「源未启用」——同一句话盖两种拒绝，会让人去找一个不存在的端点。
+- **入库草稿与结果卡搬进 store**：稿子的表单活在 `#in-json` 这个 DOM 节点里、靠 `#in-out` 的 innerHTML 重画保状态，切一次视图就没了；现存在 `live.ingForm` / `live.ingest`，因为 React 重渲染是常态。
+- **令牌只报形制不报值**：稿子 `renderHead()` 显示 `token.slice(0,6) + '…'`，而 JWT 前 6 位恒等于 `eyJhbG`，既没用又违反凭据口径；现显示长度并写明「不回显令牌值」。
+- **加载 webfont**：稿子不加载字体，`--f-display` 等字体栈落到系统字体；`apps/console/index.html` 按 `apps/web/index.html` 同一批 family 链 Google Fonts——样式层副本写的就是这批字体，不加载等于换了一套视觉。
+- **顶栏「刷新读数」抽成 `refreshReadings()`，并说明实发端点**：稿子把 `refresh` 就地分叉成演示/实连两条逻辑（`console.js:1015-1020`），且曲库工具栏按钮标题写「重读 admin/tracks」而实发是 `readDeps()` 那三条只读端点。`/api/v1/admin/tracks` 确实存在（`internal/server/server.go:117` → `handlers_music.go:396`），所以标题照搬稿子文案、实连态补一句「重读」不含该端点、要列表原文去「请求诊断」手动发。
+- **保留稿子事件表的键**：源与音质两个 `<select>` 上的 `data-act="f-source"` / `f-loss` 是 `console.js:1183-1184` 的匹配键，掉了等于行为没接上。
+- **删掉 Vite 模板残留**：`src/App.css`、`src/index.css`、`src/assets/{react.svg,vite.svg,hero.png}`（`apps/web` 也没有这些，样式层由 `main.tsx` 显式引三份副本）；`public/favicon.svg` 与 `public/icons.svg` 当前无人引用，暂留。
+- **样式层的两处落地补充**（`src/styles/console.css` 末尾追加，上游一行未改）：`design/styles/base.css:10-11,22` 的 `html,body{height:100dvh}` + `body{overflow:hidden}` 是给播放器外壳写的，后台 `.crail` 是 `sticky`、`.cbody` 会长过一屏，那几行会把超出一屏的内容裁成永远读不到，这里收回成 `height:auto` / `overflow:visible` 且不动 `.stage`；稿子会发 `toast(text,'bad'|'warn')`，但 `design/` 全目录没有 `.toast--bad` / `.toast--warn` 的规则，于是拒绝和成功长得一模一样，按 `.badge--warn/--danger` 的同一批语义令牌补上边框与图标色。
+- **照搬稿子的两处窄档问题没擅自修**：≤900px 表格改堆叠卡片后，`.wt .u-ctl{width:1%}`（`console.css:271`）特异性高于窄档的 `.wt td{width:100%}`（`:559`），用户页动作列被压到约 2px、两枚按钮溢出到 400px 外；「用户与角色」「入库候选」的 `<td>` 没有 `data-h`，堆叠后只剩值没有列名。同一 375 视口下稿子与实现两端同形，留给设计侧决定。
 
 ## 界面收敛（相对设计稿的删减）
 
