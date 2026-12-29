@@ -166,9 +166,9 @@ npm run test -w @soforge/web        # Test Files 25 passed / Tests 489 passed / 
 
 | 界面元素 | 来源 | 判定 |
 | --- | --- | --- |
-| 曲目列表 / 队列 / 正在播放 | 挂载时 `loadCatalog()` → `GET /trending`（Audius）；失败回落 8 首本地演示集；队列本体存在本地 `playerStore`（含拖动排序/移除/清空），登录后由 `store/queueSync.ts` 与 `GET/PUT /library/queue` 双向同步（含播放状态：随机/循环/播放暂停/进度/音量/静音；离散变化防抖 PUT、seek 防抖、持续播放每 5 秒静默补传进度） | **真源，有回落**；回落时界面明说"当前是本地演示集"；登录后队列云同步已消费，未登录仅本机 |
+| 曲目列表 / 队列 / 正在播放 | 挂载时 `loadCatalog()` → `GET /trending`（Audius）；**2026-12-29 更正**：失败不再"回落 8 首本地演示集"，曲库保持空态（`playerStore` 初始 `tracks: []`，`App.tsx` 与 `hooks/failureNotice.ts` 都按空态口径写；那句回落陈述只对本仓早期版本成立）；队列本体存在本地 `playerStore`（含拖动排序/移除/清空），登录后由 `store/queueSync.ts` 与 `GET/PUT /library/queue` 双向同步（含播放状态：随机/循环/播放暂停/进度/音量/静音；离散变化防抖 PUT、seek 防抖、持续播放每 5 秒静默补传进度） | **真源，无回落**；后端缺席/限流时按类别说一次失败、列表留空，不假装"当前是本地演示集"；登录后队列云同步已消费，未登录仅本机 |
 | 音乐库「全部曲目」区 | `mergeLibraryTracks(playerStore.tracks, libraryStore.tracks)`——入库目录在前、实时批次补键，按 `source:id` 去重；行内可单曲播放/收藏/加入队列/加入歌单，动作统一走合并表索引 + 对象入口 | 2026-12-28 目录续作起后端 `/catalog/tracks` 已被界面消费（`store/libraryStore.ts`，`limit=200`＝后端上限）；入库目录独有的键不在 `/trending` 真源里，故不能用 `playTrackById` |
-| 音频字节 | 远端走后端同源 `/tracks/:id/stream`；本地 8 首走 `npm run gen:audio` 合成物 | 真流，但远端只有 Audius 的 UGC 全曲 / iTunes 的 30 秒 |
+| 音频字节 | 远端走后端同源 `/tracks/:id/stream`；**2026-12-29 更正**：本地那 8 条合成 mp3 连同 `npm run gen:audio`（`apps/web/scripts/gen-audio.mjs`）已从本仓删除，生产侧没有本地音频字节这一路了 | 真流，但远端只有 Audius 的 UGC 全曲 / iTunes 的 30 秒；本地侧现在是"没有音源"而非"合成音源" |
 | 封面 | 远端 `artwork`（第三方 CDN）；失败换色相占位 | 真源，**未转存自家桶** |
 | 歌词 | 本地曲目用 89 行内置带时间戳文本；远端打 `/tracks/:id/lyrics` → lrclib | 真源，三态（取数中 / 确实没词 / 请求失败）区分清楚 |
 | 专辑卡墙 | `buildAlbumCards(catalogAlbums, songs)`＝后端 `/catalog/albums` 的入库专辑在前（带后端 `trackCount` 与封面），当前曲库派生组在后；同身份能解析到曲目则复用其 `tracks` 并标 `both`，纯入库卡点击时按 `album`+`artist` 回 `/catalog/tracks` 补取整张 | 2026-12-28 目录续作起 `/catalog/albums` 已被界面消费；没有真专辑名的曲目不进专辑列表（与后端 `album <> ''` 同口径），不再造「未知专辑」假卡 |
@@ -178,13 +178,13 @@ npm run test -w @soforge/web        # Test Files 25 passed / Tests 489 passed / 
 | 收藏（服务端） | `favoritesGateway` + `favoritesSync` | 登录后由 `authStore.loginWithCode` / `hydrateAuth` 触发 `alignFavoritesForMember()` 对齐；游客期仍零请求 |
 | 登录 / 账号态 | 2026-12-28 登录续作：`/login`、`LoginPage`、`AccountControl`、`LoginGateDialog`、`authStore` 走 `/auth/email-code`、`/auth/login`、`/me` | 真接口已接；前端单测覆盖，未做真浏览器+真 SMTP/PG 端到端 |
 
-`src/data/music.ts` 是 8 首虚构曲目（《云海尽处》《长街灯雨》…），`PLAYLISTS` 那 4 条已经是死代码。这套夹具作为设计稿载体是合格的，作为产品数据不是。
+`src/data/music.ts` 在盘点时是 8 首虚构曲目（《云海尽处》《长街灯雨》…）加已经是死代码的 `PLAYLISTS`。**2026-12-29 更正**：该文件现只剩 39 行——`LyricLine` / `TrackSpec` / `Track` 三个类型与 `ART`（5 张打包封面），那 8 首曲目被搬到 `src/test/fixtures.ts` 只服务单测，不再进生产 bundle。这套夹具作为设计稿载体是合格的，作为产品数据不是；而生产曲库现在只有后端这一条路。
 
 ### 4.4 音频链路：真的，但内容不是
 
 `audioEngine.ts`（656 行）是货真价实的 WebAudio 图：`MediaElementSource → gain → destination`，`AnalyserNode` 旁路只做测量不回连；`usePlayerClock` 把 `audio.currentTime` 直写 store，只在引擎报 `unsupported` 时才退回 `advance(dt)` 兜底；`useAudioLevels` 优先吃真 FFT。README 里那句"前几版的播放是假的"确实已经被改掉，本轮代码读数以 `currentTime` 为真源为证。
 
-出厂素材是 `apps/web/scripts/gen-audio.mjs` 用振荡器 + ADSR + 噪声 + 混响**本地合成**的 8 条 mp3（现测合计 22,830,336 B ≈ 21.8 MiB；脚本头注写明 96 kbps CBR、lamejs 在该码率会把容器采样率降到 32 kHz）。所以："高保真 / Hi-Res 音乐播放器"这个产品定位，目前在音频字节层面是没有兑现的——**没有无损解码链路（FLAC/APE）、没有 gapless、没有交叉淡入、没有播放倍速、没有真实均衡器面板（界面上那几根"均衡器条"是动画装饰）、没有 `navigator.mediaSession`（所以系统媒体键、锁屏控件、耳机线控全无）**。以上都是本轮 grep 现测零命中。
+盘点时的出厂素材是 `apps/web/scripts/gen-audio.mjs` 用振荡器 + ADSR + 噪声 + 混响**本地合成**的 8 条 mp3（现测合计 22,830,336 B ≈ 21.8 MiB；脚本头注写明 96 kbps CBR、lamejs 在该码率会把容器采样率降到 32 kHz）。**2026-12-29 更正**：这条来源已断——该脚本、`apps/web/src/assets/audio/` 的产物与生成物模块 `src/data/audio.ts`、`src/data/envelopes/` 都已从本仓删除，`package.json` 里也没有 `gen:audio` 脚本了（`.gitignore` 随之不再排那个目录），所以"出厂素材"现在只有后端远端流这一种，本地那一侧连字节都不存在。所以："高保真 / Hi-Res 音乐播放器"这个产品定位，目前在音频字节层面是没有兑现的——**没有无损解码链路（FLAC/APE）、没有 gapless、没有交叉淡入、没有播放倍速、没有真实均衡器面板（界面上那几根"均衡器条"是动画装饰）、没有 `navigator.mediaSession`（所以系统媒体键、锁屏控件、耳机线控全无）**。以上都是本轮 grep 现测零命中。
 
 ### 4.5 主题、无障碍、持久化
 
@@ -325,6 +325,7 @@ npm run test -w @soforge/web        # Test Files 25 passed / Tests 489 passed / 
 | 10 | `cmd/migration` / `cmd/seed` | 目录树里与 `cmd/api` 并列 | 两个都是 `func main() {}` 空壳（各 3 行） |
 | 11 | `design/README.md:8` 与其文件清单 | "同一套令牌与图标精灵下发**两个机身**"，清单只列 `index.html` / `mobile.html` / `showcase.html` + `app.js` / `mobile.js` / `data.js` / `sprite.js` | 本轮全目录 grep `auth` 在 `design/README.md` **零命中**，而目录里已有 `auth.html`（439）、`styles/auth.css`（251）、`scripts/auth.js`（534）、`scripts/forms.js`（231）。认证面已落设计稿但未进清单，"两个机身"也变成三个界面族。属并行写入造成的文档落差，交回该面所有者补 |
 | 12 | `README.md`（旧 231-232、383 行） | "Web 端没有登录入口""本地队列尚未与服务端快照同步""真实登录链路未做端到端验收" | 已随 2026-12-28 登录/队列同步续作改写为当前口径；真实 PG/Redis/SMTP 端到端仍未验 |
+| 13 | 本地音频资产链路（本文 4.3 的「曲目列表」「音频字节」两行、4.4 段首，以及「歌词」「播放量读数」「音质徽标」三行里的"本地夹具"） | 盘点时那 8 首本地演示集与 `npm run gen:audio` 合成 mp3 仍写成现在时 | **2026-12-29 更正**：生成脚本 `apps/web/scripts/gen-audio.mjs`、产物目录 `apps/web/src/assets/audio/`、生成物模块 `src/data/audio.ts` 与 `src/data/envelopes/` 都已删除，`gen:audio` 不再是任何 `package.json` 里的脚本，`.gitignore` 也不再排那个目录；那 8 首只留在 `src/test/fixtures.ts` 作单测夹具，后端缺席时曲库保持空态、不回落。前两行已就地加注更正，根 `README.md`（8 处）与 `AGENTS.md`（命令块、永不提交、项目目标）同步改成现状口径；后三行的"本地夹具"读数现在只在单测里存在、界面上取不到，判定不变，文字留给该节作者按现态改写。6.7 里关于首提交跟踪面的那段是当时的历史事实，照录不改 |
 
 ## 九、附：本轮实机探针记录
 

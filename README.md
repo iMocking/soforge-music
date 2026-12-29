@@ -14,7 +14,7 @@
 - ESLint 9（flat config）+ typescript-eslint 8 + eslint-plugin-react-hooks + eslint-plugin-react-refresh
 - Vitest 4 + @testing-library/react 16 + jsdom 26
 
-不引入 UI 组件库，样式沿用设计稿 CSS；声音来自本地合成的免版权 mp3（`npm run gen:audio`，见「真实播放」）。另有 Go 后端（Gin + GORM/PostgreSQL + Redis + RustFS + Casbin + SMTP 验证码登录，入口 `cmd/api`），本机起法见 `docker-compose.yml` 头部；播放器已挂上后端真源（曲库 / 封面 / 歌词 / 收藏 / 邮箱验证码登录 / 播放队列同步，见下节「前端数据对接」）；后端缺席或限流时曲库链路回落到本地演示集且不阻断播放，登录与队列同步则在界面如实报错并保留本机数据。旧的中转模块 `RealCatalog` / `useRealCatalog` 已被 `store/audioBind.ts` + `store/useCatalogAudio.ts` 取代并删除。
+不引入 UI 组件库，样式沿用设计稿 CSS；声音来自后端同源取流（`/api/v1/tracks/:id/stream`，见「真实播放」）。另有 Go 后端（Gin + GORM/PostgreSQL + Redis + RustFS + Casbin + SMTP 验证码登录，入口 `cmd/api`），本机起法见 `docker-compose.yml` 头部；播放器已挂上后端真源（曲库 / 封面 / 歌词 / 收藏 / 邮箱验证码登录 / 播放队列同步，见下节「前端数据对接」）；后端缺席或限流时曲库保持为空态——早期那 8 首「本地演示集」已从生产链路退场（现在只是 `src/test/fixtures.ts` 的单测夹具），不回落、不假装在播，失败按类别在界面说一次（`hooks/failureNotice.ts`），登录与队列同步则如实报错并保留本机数据。旧的中转模块 `RealCatalog` / `useRealCatalog` 已被 `store/audioBind.ts` + `store/useCatalogAudio.ts` 取代并删除。
 
 ## monorepo 目录结构
 
@@ -55,7 +55,7 @@
 │       │   │                 # authStore（登录会话持久化与 /me 复核）、queueSync（本地队列 ↔ 服务端快照）、
 │       │   │                 # libraryStore（后端 /catalog/tracks + /catalog/albums 装载、退避与专辑补取）、
 │       │   │                 # audioBind（真源 → `<audio>` 取流绑定）、useCatalogAudio（远端取流补装）
-│       │   ├── data/         # 曲目/专辑/歌单/歌词、主题与强调色常量；audio.ts + envelopes/（生成物）
+│       │   ├── data/         # music.ts（`Track`/`LyricLine`/`TrackSpec` 类型 + `ART` 封面表，不再附带 mock 曲目表）、themes.ts（主题与强调色常量）
 │       │   ├── lib/          # format（mmss/歌词索引）、wave（散列/平滑路径）、contrast（WCAG）、
 │       │   │                 # audioEngine（WebAudio 图单例）、audioAssets（生成物读取缝 + 回落）、
 │       │   │                 # api（同源 /api/v1 客户端 + Retry-After 口径）、trackBridge（上游曲目 → 前端形状）、
@@ -69,8 +69,7 @@
 │       │   │                 # failureNotice（失败口径一次性去重：曲库 / 取流 / 队列同步）
 │       │   ├── styles/       # tokens.css / base.css / player.css / auth.css / showcase.css
 │       │   ├── assets/art/   # 5 张封面（经 Vite import 哈希）
-│       │   ├── assets/audio/ # t1–t8.mp3（npm run gen:audio 生成，免版权）
-│       │   └── test/         # setup.ts（matchMedia / ResizeObserver / rAF 等 polyfill）、utils
+│       │   └── test/         # setup.ts（matchMedia / ResizeObserver / rAF 等 polyfill）、utils.tsx（renderApp）、fixtures.ts（8 首单测专用曲目）
 │       └── dist/             # npm run build 产物
 ├── config/                   # 运行配置：app.* 端口（cmd/api 与 Vite dev/preview 读同一份，apiport=9000）
 ├── cmd/ internal/            # Go 后端：cmd/{api,seed,migration} + internal/{config,server,store,cache,storage,auth,music,rbac}
@@ -102,7 +101,6 @@
 
 ```bash
 npm install          # 安装全部 workspace 依赖（生成/更新根 package-lock.json）
-npm run gen:audio    # 本地合成 8 条免版权 mp3 + 振幅包络（详见「真实播放」）
 npm run dev          # 启动 Web 开发服务器；端口读自 config/ 的 app.webport（config.local.yaml 优先，当前 9001）
 npm run dev:all      # 同时启动 API + Web + Console（scripts/dev-all.mjs；日志带 [api]/[web]/[console] 前缀，Ctrl+C 三端一起退）
 npm run dev:console  # 只启动运营后台（apps/console；端口读自 config/ 的 app.adminport，当前 9003，旧键名 consoleport 仍兼容）
@@ -332,15 +330,17 @@ Go 侧 `App` 只声明 `apiport` / `webport` / `adminport` 三个字段，`mobil
 
 前几版的「播放」是假的：`usePlayerClock` 每帧把 `dt` 累加进 `store.time`，进度、歌词、音浪都在动，却一声不出。现在**声音、时钟、动画都挂在真实的 `<audio>` 元素上**，累加 `dt` 只作为兜底路径存在。
 
-### 音频从哪来：本地合成的免版权素材
+### 音频从哪来：后端同源取流
 
 ```bash
-npm run gen:audio    # → apps/web/scripts/gen-audio.mjs
+go run ./cmd/api       # 后端端口读 config 的 app.apiport（当前 9000）；前端一律打同源 /api/v1，dev 期由 Vite 代理转过去
 ```
 
-脚本在本地用振荡器 + 鼓点包络合成 8 条 mp3（`apps/web/src/assets/audio/t1–t8.mp3`，约 28 MB）与免版权（不引用任何外部采样/曲目），并从同一次合成的 PCM 里量出振幅包络写入 `src/data/envelopes/t1–t8.ts`（`{ id, dur, fps: 4, peaks, beats, bpm, sections }`，`peaks.length === Math.round(dur * fps)` 且 `max === 1`），`src/data/audio.ts` 再把 id 注册成 `{ src, envelope }`。这 8 条 mp3 **不入库**（`.gitignore` 已排 `apps/web/src/assets/audio/`，约 28 MB 全可再生）：克隆后跑一次 `npm run gen:audio` 即得，清目录或换机器同理重跑；**单测不依赖这些文件是否已生成**。没跑过之前，界面会走 `audioAssets` 的完整回落（波形退回 `makeWave()`、电平退回中性值、时钟退回 `advance(dt)`），不报错但也没声。
+音源地址由 `store/audioBind.ts` 算出：`lib/api.ts` 的 `streamUrl()` 产出 `/api/v1/tracks/:id/stream?source=`（键用远端身份 `source` + `externalId`），浏览器按响应头 `X-Stream-Mode` 自己决定跟 302 还是吃 200 转发，前端不区分这几种出口；跨域取流要接 WebAudio，所以 `crossOrigin` 由 `bindTrackAudio()` 在 `node.load()` 之前幂等补写。装载次序是契约：`hooks/usePlayerClock.ts` 先按「可能没有本地资产」调 `audioEngine.loadTrack(id)`，紧接着 `store/useCatalogAudio.ts` 把元素补接到远端取流地址——反过来挂会被那句空 src 覆盖，表现就是「有画面没声音」。
 
-播放器侧的唯一入口是 `src/lib/audioAssets.ts`：它用 `import.meta.glob` **懒读**生成物（不做静态 import，避免生成到一半时整个模块链在转换期报错），并把三种可能的包络形态（内联对象 / 外部 id / 干脆没给）统一成 `envelopeOf(id)`。任何一环缺失都完整回落——波形退回 `makeWave()`、电平退回中性值、时钟退回 `advance(dt)`——不会抛错，也不会让界面卡住。
+早期那 8 条本地合成 mp3 连同生成脚本 `apps/web/scripts/gen-audio.mjs`、产物目录 `apps/web/src/assets/audio/`、生成物模块 `src/data/audio.ts` 与 `src/data/envelopes/` 都已从本仓删除：根与 `apps/web` 的 `package.json` 里都没有 `gen:audio` 脚本了，`.gitignore` 也不再排那个目录。那 8 首曲目现在只在 `src/test/fixtures.ts` 作为单测夹具保留（生产曲库初始 `tracks: []`，只来自后端远端结果）。
+
+`src/lib/audioAssets.ts` 作为**可选**的本地资产读取缝保留：它用 `import.meta.glob` 懒读 `../data/audio.ts` 与 `../data/envelopes/index.ts`（不做静态 import，这样资产模块缺席或写到一半时 `typecheck` / `build` / `test` 都不会挂），而两个 glob 现在都匹配不到文件 ⇒ 桥恒为空表、`audioAssetsAvailable()` 恒为 `false`（该函数目前只有 `audioAssets.test.ts` 断言它，播放器不读）。将来若重新引入本地资产，只要按文件头注给出的 `TRACK_AUDIO` / `audioOf` / `ENVELOPES` / `envelopeOf` 形状接上，播放器侧不用改代码。仍在用的两个接缝各自回落，都不抛错也不卡界面：`audioSrcOf(id)` 查不到 → 引擎标 `unsupported`、时钟退回 `advance(dt)` 的 rAF 模拟（真音源一到就切回 `currentTime`）；`envelopeOf(id)` 查不到 → 拍点叠加退回按 `bpm`（缺省 120）与 rms 推，浏览器没有分析器时电平退回中性占位值。至于波形，它不读这条缝：竖条与波浪线一律来自 `lib/trackBridge.ts` 的 `fallbackWave()`——按曲目 id 确定性生成的 4Hz 占位采样（`remote.waveSource === 'placeholder'`），那不是频谱。
 
 ### 音频图
 
@@ -425,11 +425,11 @@ window.__soforgeAudio   // { el, ctx, analyser, state }
 document.documentElement.dataset   // audio / ctxState 两个轴
 ```
 
-`el` 为空说明 `#soAudio` 没挂上；`state === 'unsupported'` 多半是没跑 `npm run gen:audio`；`ctxState === 'suspended'` 则是要先有一次真实点击。
+`el` 为空说明 `#soAudio` 没挂上；`state === 'unsupported'` 说明这一首压根没有可播的 src——远端曲目是同源取流没绑上（`bindTrackAudio()` 给出 `reason: 'no-stream'` / `'no-element'`，或 `useCatalogAudio()` 没排在 `usePlayerClock()` 之后被空 src 盖掉），非远端曲目是那条可选本地资产缝本来就缺席；`ctxState === 'suspended'` 则是要先有一次真实点击。
 
 ## 不在范围 / 演示占位
 
-- **无损解码链路**：曲库、封面、歌词、取流已对接后端真源（见「前端数据对接」），但没有 FLAC/APE 硬解码、DRM 与自建转码——远端音质由上游给出，`/search`、`/trending` 不含位深与采样率，界面因此只报「有损 · 未标明」。本地演示 8 首的时长与包络仍来自 `npm run gen:audio` 的同一次合成。仅在音源资产缺失或浏览器没有 `AudioContext` 时，播放时钟才回落到 `rAF` 模拟（暂停即停、单帧步长封顶 0.25s、后台返回不跳秒）。
+- **无损解码链路**：曲库、封面、歌词、取流已对接后端真源（见「前端数据对接」），但没有 FLAC/APE 硬解码、DRM 与自建转码——远端音质由上游给出，`/search`、`/trending` 不含位深与采样率，界面因此只报「有损 · 未标明」。早期那 8 首「本地演示集」已随 `gen:audio` 生成脚本一起退场，只在 `src/test/fixtures.ts` 留作单测夹具；生产曲库的时长以后端元素 `duration` 为准（拿不到才回落 `track.dur`），波形是按 id 确定的 `fallbackWave()` 占位采样。仅在音源资产缺失或浏览器没有 `AudioContext` 时，播放时钟才回落到 `rAF` 模拟（暂停即停、单帧步长封顶 0.25s、后台返回不跳秒）。
 - **搜索页**：桥接层已有 `searchTracks()`，但搜索按钮 / `/` 仅 toast「设计稿未包含搜索页 · 见规范板 Roadmap」——设计稿没给界面，不自己造。
 - **下载与分享**：仅 toast 占位（「已开始下载 · FLAC 无损」「链接已复制到剪贴板」），不产生真实下载/剪贴板写入。
 - **占位内容**：hero 专辑收藏、歌手/专辑链接仍为占位 toast；「全部 ›」已指向库内「全部曲目」区，不再是占位；封面为演示原创图（后端不下发专辑图，`album` 字段 Audius 不填）。

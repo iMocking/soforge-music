@@ -11,8 +11,9 @@
   iTunes / lrclib / meting 只贡献元数据、歌词或 30 秒试听。接新音源先定条款，再决定 `Ingestible()` 返回什么。
 - `design/` 是交互与文案的唯一事实来源。不引入 UI 组件库，样式沿用设计稿 CSS；要改行为，先改 `design/` 再落
   `apps/web`，并把偏离写进 README 的「设计迁移说明」「对旧设计稿脚本的有意修正」「界面收敛」三节之一。
-- 宁可回落到本地演示集，也不让界面显示「正在播放」却无声、或把远端曲库冒充成本地无损。失败要说出来，
-  但同类只说一次（`hooks/failureNotice.ts`）。
+- 宁可曲库如实为空并报一次失败，也不让界面显示「正在播放」却无声、或把远端曲库冒充成本地无损。早期那套
+  「本地演示集」兜底已随合成资产一起退场（`App.tsx` 与 `hooks/failureNotice.ts` 都按空态口径写，那 8 首只剩
+  `src/test/fixtures.ts` 的单测夹具）。失败要说出来，但同类只说一次（`hooks/failureNotice.ts`）。
 
 ## 命令
 
@@ -25,7 +26,6 @@ npm run test                   # 委托 -w @soforge/web 的 vitest run（单次�
 npm run typecheck              # tsc --noEmit，只覆盖 web
 npm run lint                   # eslint 9 flat config，只覆盖 web
 npm run build                  # tsc --noEmit && vite build → apps/web/dist
-npm run gen:audio              # 合成 8 条免版权 mp3 + 振幅包络（不跑就没声；单测不依赖它）
 ```
 
 ```bash
@@ -107,8 +107,10 @@ npm run dev:console               # 同上一条，dev:all 的 [console] 腿用�
 需要先问：装或升依赖（改 `package-lock.json` / `go.mod` / `go.sum`）、对真库跑 DDL（`-migrate`）、
 `docker compose down -v`、删除远端分支、任何对外发布动作。
 
-永不提交：`.env`、`config/config.local.yaml`（含个人 SMTP 身份与本机端口绑定）、
-`apps/web/src/assets/audio/`（约 28 MB，可 `npm run gen:audio` 重放）、`node_modules`、`dist`。
+永不提交：`.env`、`config/config.local.yaml`（含个人 SMTP 身份与本机端口绑定）、`node_modules`、`dist`。
+本地音频资产那条可选缝现在没有产物（`gen:audio` 脚本与 `apps/web/scripts/gen-audio.mjs` 已删除，`.gitignore`
+也不再排 `apps/web/src/assets/audio/`）；将来若重新引入合成 mp3，这类几十 MB 的可重放生成物仍按「不入库」处理，
+需要时自己把该路径加回 `.gitignore`。
 
 凭据与个人信息只报形制、不报值。日志、文档、测试夹具里不得出现真实 token、口令、个人邮箱、本机绝对路径。
 设计稿夹具用 `soforge.dev` 这类虚构域名。
