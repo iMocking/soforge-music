@@ -114,9 +114,17 @@
     },
 
     /* 这一行的柱色按播放头分已播/未播（进度语义仍挂在这条线上，只是 seek 本身
-       搬到了右栏的 #seekLine，见 app.js `bindSeek`），暂停时柱高回落到曲目振幅包络
-       而不是趴平。envRate 是每帧逼近系数，60fps 下 τ≈250ms，与 P.decay 同为帧基。 */
+       搬到了右栏的 #seekLine，见 app.js `bindSeek`）。envRate 是包络混合的每帧逼近系数
+       （60fps 下 τ≈250ms，与 P.decay 同为帧基）——**现在它只服务「关动效 + 真在出声」
+       那一定格帧**：暂停不再回落到振幅包络，而是躺平成一条平带（见下面的 restMinH / restRate）。 */
     envRate: 0.09,
+    /**
+     * 静止那一档（平带）：柱高已经由 P.decay 收敛到 0，这里给的是绘制期的底高与脊线峰高缩放，
+     * 于是这一行读成一条 6% 高的带子而不是空行。restMinH 与 CSS 竖条的 WAVE_REST_PCT（app.js:301）
+     * 同值，脊线那条乘到 0 即平线（ridgeY 的 rest 因子）——三条渲染路同一个落点。
+     * restRate 每帧逼近系数，60fps 下 τ≈95ms，比 envRate 快：暂停要一眼读得出「停了」。
+     */
+    restMinH: 0.06, restRate: 0.16,
 
     /* 性能 */
     maxDpr: 2, pxBudget: 2.5e6, slowMs: 20, slowFrames: 30
@@ -234,7 +242,8 @@
 
   /* 宿主页面喂进来的两样东西（SM_VIZ.progress / .envelope）：
      r = 播放头比例，<0 表示没接线（整排按已播着色，即纯频谱）；
-     env = 曲目振幅包络（0..1 数组），暂停/未就绪时柱高回落到它，而不是趴成一条直线。 */
+     env = 曲目振幅包络（0..1 数组），只在「关动效 + 真在出声」的定格帧顶上（定格成这首歌的波形）；
+     暂停 / 停止不吃它，那一态是一条平带（见 P.restMinH 与 h.restE）。 */
   var Prog = { r: -1, env: null, mix: 0 };
 
   function ensureGraph(el) {
@@ -352,9 +361,10 @@
   /* 一帧：raw → AGC z → shape × presence → 平滑 → 叠脉冲。real=false 时整组按 decay 收敛 */
   function process(h, real, live) {
     var n = h.n, i, onset = 0, bassAcc = 0, bassCnt = 0, rmsAcc = 0;
-    /* 包络混合按帧逼近：暂停时爬到 1（柱高交给静止包络），恢复播放落回 0（柱高交给实时谱）。
-       直接切会看见柱子在暂停那一帧跳一下，缓动之后只是「慢慢定住」。 */
-    Prog.mix += ((live || !Prog.env ? 0 : 1) - Prog.mix) * P.envRate;
+    /* 包络混合按帧逼近，但只认「关动效 + 真在出声」这一支：那时没有新读数，柱高交给静止包络
+       定格成这首歌的波形。暂停不吃它——平直才是口径，落点由 h.restE 给（见 drawHost）。 */
+    var still = live || !Prog.env ? 0 : playing() ? 1 : 0;
+    Prog.mix += (still - Prog.mix) * P.envRate;
     if (!live) {
       for (i = 0; i < n; i++) {
         h.level[i] *= P.decay; h.peak[i] *= P.decay; h.zPrev[i] = 0;
@@ -481,7 +491,10 @@
      这一行的 x↔时间映射不受影响（seek 命中在 #seekLine，手机页才是这一行）。 */
   function ridgeY(h, u) {
     var R = P.ridge, n = h.n, H = h.h;
-    var lift = Math.min(R.bassMax, h.bass * R.bassLift) * h.liveE;
+    /* rest = 峰高缩放（1 = 按包络起峰，0 = 每个折点都落在地板上，即一条平线）。
+       没在出声时这一行必须读得出「停了」，所以暂停 / 停止不是定格成这首歌的波形，而是躺平。 */
+    var rest = 1 - h.restE;
+    var lift = Math.min(R.bassMax, h.bass * R.bassLift) * h.liveE * rest;
     var hh = Math.max(6, H - R.pad - R.rest - lift);
     var e = envAt(u);
     if (n < 2) return H - R.rest - lift;
@@ -489,15 +502,16 @@
     /* 实时读数只往上推（取 max 所以永不减），而且只在播放头附近推：这一行的横轴是整曲时间，
        此刻响不响不该把远处的峰也抬起来——上一版全行推，于是贴地率在 25%↔98% 之间随音量乱跳，
        读起来像一条频谱在喘，而不是地图在呼吸。衰减半径 liveW 占行宽比例，线性平方落。
-       liveE 是「有没有在出声」的缓动量：暂停时峰缓缓回落成静止包络那一条，不硬切。 */
-    var v = e;
+       liveE 是「这一帧有没有新读数」的缓动量（推高与涟漪乘它），静止因子 rest 才决定
+       这条地图画不画：暂停 / 停止时峰缓缓贴回地板，是一条平线而不是这首歌的波形。 */
+    var v = e * rest;
     if (h.liveE > 0.002) {
       var du = Prog.r >= 0 ? Math.abs(u - Prog.r) : 0;
       var wf = du >= R.liveW ? 0 : (1 - du / R.liveW);
       if (wf > 0) {
         var a = barHeight(h, i, n), b = barHeight(h, Math.min(n - 1, i + 1), n);
         var l = clamp01(f ? a + (b - a) * f : a);
-        v = e + (Math.max(l, e) - e) * R.shim * h.liveE * wf * wf;
+        v = v + (Math.max(l, e) - e) * R.shim * h.liveE * wf * wf * rest;
       }
     }
     v = clamp01(v * (1 + (hash01(i, RIDGE_SEED) * 2 - 1) * R.jit));
@@ -507,9 +521,9 @@
     /* 行进涟漪只给平地：amp 爬到 rippleFlat 就收工。峰是「这一秒有多响」的地图，
        不许左右晃；地是活的，读起来才像一条被气流托着的线而不是一根折尺。 */
     var flat = clamp01(1 - amp / R.rippleFlat);
-    var rip = R.ripple * h.liveE * (R.rippleFloor + (1 - R.rippleFloor) * h.rms) * flat *
+    var rip = R.ripple * h.liveE * (R.rippleFloor + (1 - R.rippleFloor) * h.rms) * flat * rest *
       Math.sin(u * h.w / R.rippleLen * 6.283 - (h.t || 0) * R.rippleRate * 6.283);
-    return H - R.rest - lift - amp * hh - rip;
+    return H - R.rest - lift - amp * hh * rest - rip;
   }
 
   function ridgeSteps(h, W) {
@@ -552,6 +566,9 @@
   }
 
   function drawHost(h, pal, live) {
+    /* 静止因子：判据是「有没有在出声」（playing），不是 live——关动效时 live 也为假，
+       但那一支要的是「定格成这首歌的波形」，不该跟着压平。爬到 1 的过程就是「缓缓躺平」。 */
+    h.restE += ((playing() ? 0 : 1) - h.restE) * P.restRate;
     if (h.name === 'stage') pal = pal.bg;   /* 舞台走背景层调色板 */
     var g = h.ctx, n = h.n, W = h.w, H = h.h;
     g.setTransform(h.dpr, 0, 0, h.dpr, 0, 0);
@@ -609,7 +626,11 @@
     if (P.bars) {
       /* 静止底：一条极淡的梳齿，让「有画面没声音」和「静音」在界面上不是一回事 */
       g.fillStyle = pal.barIdle;
-      var stub = Math.max(1, half * P.minH);
+      /* 底高随静止因子从 minH 滑到 restMinH（缓动途中读得出「落回」），下限同收：
+         h.sh 已被压向 0，沿用 0.012 会把整排跳过，已播/未播的分色就跟着没了 */
+      var mh = P.minH + (P.restMinH - P.minH) * h.restE;
+      var restFloor = 0.012 * (1 - h.restE);
+      var stub = Math.max(1, half * mh);
       for (i = 0; i < n; i++) {
         x = i * step;
         roundRect(g, x, axis - stub, bw, mirror ? stub * 2 : stub, bw / 2);
@@ -617,7 +638,8 @@
       ensureGrad(h, pal, axis, half, mirror);
       /* 镜像 = 一根以中线为轴的胶囊（对齐 CSS `.wave__bars { align-items: center }` 的
          居中竖条），不是上下两段拼起来——两段各带圆角，中线上会留一条硬缝。
-         柱高走 barHeight（实时谱与静止包络交叉淡化），柱色按播放头分已播/未播——
+         柱高走 barHeight（实时谱，定格帧才掺静止包络），底高按 h.restE 从 minH 滑到 restMinH，
+         柱色按播放头分已播/未播——
          进度语义挂在这一行上（手机页 `#mWave` 仍是 role=slider，桌面 seek 已搬到 `#seekLine`），
          与它替换掉的 CSS `.wave__bar.is-played` 同形制。 */
       var head = Prog.r >= 0 ? Math.min(n - 1, Math.floor(Prog.r * n)) : n - 1;
@@ -628,22 +650,22 @@
       g.fillStyle = pal.barUnplayed;
       for (i2 = head + 1; i2 < n; i2++) {
         v = h.sh[i2];
-        if (v < 0.012) continue;
-        var hu = half * (P.minH + v * (1 - P.minH));
+        if (v < restFloor) continue;
+        var hu = half * (mh + v * (1 - mh));
         roundRect(g, i2 * step, axis - hu, bw, mirror ? hu * 2 : hu, bw / 2);
       }
       g.fillStyle = h.grad;
       for (i = 0; i <= head; i++) {
         v = h.sh[i];
-        if (v < 0.012) continue;
-        var hh = half * (P.minH + v * (1 - P.minH));
+        if (v < restFloor) continue;
+        var hh = half * (mh + v * (1 - mh));
         x = i * step;
         roundRect(g, x, axis - hh, bw, mirror ? hh * 2 : hh, bw / 2);
       }
       /* 播放头那一根：CSS 是 `.wave__bar.is-head` 换成 --accent-hi 并 scaleY(1.16)，同形制 */
       if (Prog.r >= 0) {
         var hv = Math.min(1, h.sh[head] * 1.16);
-        var hh2 = half * (P.minH + hv * (1 - P.minH));
+        var hh2 = half * (mh + hv * (1 - mh));
         g.fillStyle = pal.head;
         roundRect(g, head * step, axis - hh2, bw, mirror ? hh2 * 2 : hh2, bw / 2);
       }
@@ -655,8 +677,8 @@
         g.fillStyle = rgba(pal.light ? pal.lo : pal.mid, glowA);
         for (i = 0; i < n; i++) {
           v = h.sh[i];
-          if (v < 0.012) continue;
-          var hg = half * (P.minH + v * (1 - P.minH));
+          if (v < restFloor) continue;
+          var hg = half * (mh + v * (1 - mh));
           roundRect(g, i * step, axis - hg, bw, mirror ? hg * 2 : hg, bw / 2);
         }
         g.restore();
@@ -848,7 +870,8 @@
       var ctx = null;
       try { ctx = cv.getContext('2d'); } catch (e) { ctx = null; }
       if (!ctx) { notice('本机拿不到 Canvas 2D 上下文，频谱已停用'); continue; }
-      hosts.push({ name: MOUNTS[i], cv: cv, ctx: ctx, n: 0, ok: true, degraded: 0, t: 0, grad: null, liveE: 0 });
+      hosts.push({ name: MOUNTS[i], cv: cv, ctx: ctx, n: 0, ok: true, degraded: 0, t: 0, grad: null, liveE: 0,
+        restE: playing() ? 0 : 1 });
     }
     for (var j = 0; j < hosts.length; j++) sizeHost(hosts[j]);
     return hosts.length;
@@ -1094,7 +1117,7 @@
         (Rep.on ? ' · frame ' + (Rep.idx % Rep.frames) + '/' + Rep.frames : ''),
       'bass ' + (h ? h.bass.toFixed(3) : '—') + ' · pulse ' + (h ? h.pulse.toFixed(3) : '—') +
         ' · rms ' + (h ? h.rms.toFixed(3) : '—') + ' · live ' + (playing() ? 1 : 0) +
-        ' · frozen ' + (frozen() ? 1 : 0)
+        ' · rest ' + (h ? h.restE.toFixed(3) : '—') + ' · frozen ' + (frozen() ? 1 : 0)
     ].join('\n');
   }
 

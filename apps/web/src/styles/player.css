@@ -251,9 +251,11 @@
 .wave__bar {
   flex: 1 1 auto; min-width: 1px; border-radius: var(--r-full);
   background: var(--wave-idle);
-  /* 只过渡底色：transform 由每帧的 --lvl-* 直接驱动，
-     给它 220ms 过渡会把脉冲低通滤平，看起来像没在跟音乐。 */
-  transition: background var(--d-fast) linear;
+  /* 只过渡底色与柱高：transform 由每帧的 --lvl-* 直接驱动，
+     给它 220ms 过渡会把脉冲低通滤平，看起来像没在跟音乐。
+     height 反过来必须过渡——静止态（暂停 / 停止 / 没选曲）柱高换成 WAVE_REST_BAR_PCT 那一档，
+     没有过渡就是整排「啪」地塌成一条线，读成闪一下而不是落回静止（与波浪线那条缓动同口径）。 */
+  transition: background var(--d-fast) linear, height var(--d-slow) var(--ease-out);
   transform-origin: center;
   /* 律动通道：WaveProgress 建条时按位置写 --lv: var(--lvl-bN)——12 档对数分带的实时频谱
      （hooks/useAudioLevels 每帧写到 <html>），于是低鼓踩在左半排、镲片亮在右半排。

@@ -15,6 +15,9 @@ import { waveIconName } from '../lib/wave';
 import { usePlayerTheme } from '../hooks/usePlayerTheme';
 import { useToasts } from '../hooks/useToasts';
 import { currentTrackOf, selectCurrentTrack, usePlayerStore } from '../store/playerStore';
+/* 默认背景图：设计稿那张氛围底（design/assets/defaut_bg.png 的入库副本，不引 design/ 相对路径）。
+   ESM import 而不是 public/ 硬编码 URL：构建后带 hash，且 `vite build` 会把它一并打进 assets */
+import defaultBgArt from '../assets/art/default-bg.png';
 
 const REPEAT_LABEL: Record<RepeatMode, string> = {
   all: '列表循环',
@@ -44,7 +47,8 @@ export function PlayerPage() {
   const view = usePlayerStore((s) => s.view);
   const playing = usePlayerStore((s) => s.playing);
   const track = usePlayerStore(selectCurrentTrack);
-  /* 专辑面孔走 albumFaceOf；没有当前曲目时背景为空，不回落固定封面 */
+  /* 专辑面孔一律走 albumFaceOf（远端用 source:id 推导，非远端用专辑名+歌手推导中性面孔）；
+     它只管封面与色相，「没封面时背景用什么」在下面的 art 那一行 */
   const album = track ? albumFaceOf(track) : null;
   const trackEpoch = usePlayerStore((s) => s.trackEpoch);
   /* 远端行落地后把整条 ApiTrack 记进收藏元数据登记簿，之后上传收藏才带得出 artwork/音质字段 */
@@ -64,9 +68,11 @@ export function PlayerPage() {
     if (settingsOpen) closeButtonRef.current?.focus();
   }, [settingsOpen]);
 
-  /* 双层背景封面交叉淡入。远端曲目常常没有 artwork ⇒ art 是空串，
-     Stage 对空值不留 inline style，落回 CSS 自己的氛围底，不会被抹成白屏 */
-  const art = album?.art ?? '';
+  /* 双层背景封面交叉淡入。没有当前曲目、或曲目没有 artworkUrl ⇒ album.art 取不到，
+     这时用默认背景图顶上（产品口径：播放器常驻一张满版背景，不留纯色空场）。
+     它走的是与专辑封面完全同一条管线（`.stage__art` 那层 inline 背景），
+     于是虚化滑杆、饱和度与压暗、海报压暗层对它同样生效，不是另一套常驻清晰图层 */
+  const art = album?.art || defaultBgArt;
   const [stage, setStage] = useState<{ a: string; b: string; active: 'a' | 'b' }>(() => ({
     a: art,
     b: '',

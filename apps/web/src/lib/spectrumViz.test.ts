@@ -264,24 +264,66 @@ describe('spectrumViz · AGC 与冷启动', () => {
 });
 
 describe('spectrumViz · 平滑与暂停回落', () => {
-  it('暂停时向静止包络交叉淡化，而不是瞬掉也不留在高位', () => {
+  it('暂停时柱高按 decay 落回、底高换静止档：缓动躺平成平带，不留在高位也不一帧砸平', () => {
     const e = engine(0.5);
     e.setEnvelope(Array.from({ length: 64 }, () => 0.8));
     pump(e, 80, true);
     const playing = Number(e.heights()[0]);
     expect(playing).toBeGreaterThan(0.2);
+    /* 在出声 ⇒ 静止因子为 0，底高仍是 minH */
+    expect(e.restMix).toBe(0);
 
     pump(e, 1, false);
     const first = Number(e.heights()[0]);
-    /* 一帧之内既不跳到 0.8 也不掉光：过渡才是「淡出」 */
+    /* 一帧之内既没躺平也没掉光：过渡才是「落回」 */
     expect(first).toBeLessThan(playing);
-    expect(first).toBeGreaterThan(0);
+    expect(first).toBeGreaterThan(playing * 0.5);
+    expect(e.restMix).toBeGreaterThan(0);
+    expect(e.restMix).toBeLessThan(1);
 
     pump(e, 120, false);
     const settled = Number(e.heights()[0]);
-    /* envRate 0.09/帧 ⇒ 120 帧后 mix≈1，柱高落回包络形状（0.8）而非一条平地 */
-    expect(settled).toBeGreaterThan(0.75);
-    expect(settled).toBeLessThanOrEqual(0.8 + 1e-6);
+    /* 旧口径是「暂停 = 定格成这首歌的波形」（envMix→1 ⇒ 柱高落回 0.8 的包络脸），
+       与「暂停即平直」冲突：现在包络不再顶上来，柱高收敛到 0，平带来自满档的静止底高 */
+    expect(settled).toBeLessThan(0.01);
+    expect(e.restMix).toBeGreaterThan(0.999);
+
+    /* 恢复播放 ⇒ 静止因子退回 0，实时谱重新说话（不是一条再也鼓不起来的带子） */
+    pump(e, 80, true);
+    expect(e.restMix).toBeLessThan(0.001);
+    expect(Number(e.heights()[0])).toBeGreaterThan(0.2);
+  });
+
+  it('静止满档画出来是一排等高胶囊（这一行读成平带）', () => {
+    const e = engine(0.5);
+    pump(e, 80, true);
+    const liveArgs = fakeCtx();
+    e.paint(liveArgs.ctx, buildPalette({ theme: 'onyx', accent: 'amber' }, () => 'rgb(1,2,3)'));
+    /* 对照臂：在播时柱高参差不齐，否则下面的「等高」断言可以永远成立 */
+    const liveHeights = liveArgs.args.map((a) => a[3]);
+    expect(Math.max(...liveHeights) - Math.min(...liveHeights)).toBeGreaterThan(4);
+
+    pump(e, 200, false);
+    const { ctx, args } = fakeCtx();
+    e.paint(ctx, buildPalette({ theme: 'onyx', accent: 'amber' }, () => 'rgb(1,2,3)'));
+    const rest = args.map((a) => a[3]);
+    /* 梳齿之外还剩几根已播/未播柱（floor 随静止因子收到 0，分色进度反馈不能被跳过），
+       但它们与梳齿同高 ⇒ 整排一条直线 */
+    expect(rest.length).toBeGreaterThan(e.n);
+    expect(Math.max(...rest) - Math.min(...rest)).toBeLessThan(0.05);
+    expect(rest[0]).toBeCloseTo(SPECTRUM_DEFAULTS.restMinH * 46, 6);
+  });
+
+  it('冻结静帧只摆「在出声」那一态：摆完底高回 minH、柱形是包络', () => {
+    const e = engine(0.5);
+    e.setEnvelope(Array.from({ length: 64 }, () => 0.8));
+    pump(e, 80, true);
+    /* 先落到暂停态，再摆静帧：静止因子必须归零，否则静帧带着压平的底高 */
+    pump(e, 120, false);
+    expect(e.restMix).toBeGreaterThan(0.999);
+    e.poseStill();
+    expect(e.restMix).toBe(0);
+    expect(Number(e.heights()[0])).toBeCloseTo(0.8, 6);
   });
 
   it('没有包络时暂停就按 decay 收敛到 minH 之下', () => {

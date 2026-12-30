@@ -124,6 +124,10 @@
   }
   function track() { return D.tracks[state.order[state.idx]]; }
   function albumOf(t) { return D.albums[t.album]; }
+  /* 播放器常驻一张满版背景：封面缺席时（曲目没有 artwork、或根本还没选曲）用它顶上，
+     并且走与专辑封面同一条管线——同一层 .stage__art 的 inline 背景，于是虚化滑杆、
+     饱和度与压暗、海报压暗层对它同样生效，不是另一套常驻清晰的底图。 */
+  var DEFAULT_BG = 'assets/defaut_bg.png';
 
   /* ---------------------------- 主题 ---------------------------- */
   function applyTheme() {
@@ -255,7 +259,7 @@
     var w = host.clientWidth || wr || window.innerWidth;
     var n = Math.max(56, Math.min(190, Math.round(w / 6.4)));
     var src = track().wave;
-    if (window.SM_VIZ) SM_VIZ.envelope(src);   /* 暂停时柱高回落到这条包络，而不是趴平 */
+    if (window.SM_VIZ) SM_VIZ.envelope(src);   /* 冻结静帧的柱形真源；跑帧路径的暂停不再回落它（见 viz.js 的 restE） */
     host.innerHTML = '';
     waveEls = [];
     var frag = document.createDocumentFragment();
@@ -263,13 +267,26 @@
       var v = src[Math.floor(i / n * src.length)];
       var b = document.createElement('span');
       b.className = 'wave__bar';
-      b.style.height = (16 + v * 84) + '%';
+      /* 包络那一档高度存一份：恢复播放时按它复位，不必重算一次 buildWave */
+      b.dataset.h = (16 + v * 84).toFixed(2);
+      b.style.height = (state.playing ? Number(b.dataset.h) : WAVE_REST_PCT) + '%';
       frag.appendChild(b);
       waveEls.push(b);
     }
     host.appendChild(frag);
     buildWaveLine(w, src);
     paintWave(true);
+  }
+  /**
+   * 静止轴（竖条那一形制）：没在出声就把整排压到 WAVE_REST_PCT，恢复播放按各自包络高度复位。
+   * 它与波浪线的 `ridgeAmp`、画布的 `restE` 是同一条判据的三个落点——三条渲染路必须同时躺平，
+   * 否则会出现「线平了柱还鼓着」。高度变化本身交给 CSS 的 `height` 过渡缓动（player.css）。
+   */
+  function applyWaveRest() {
+    for (var i = 0; i < waveEls.length; i++) {
+      var el = waveEls[i];
+      el.style.height = (state.playing ? Number(el.dataset.h) : WAVE_REST_PCT) + '%';
+    }
   }
   /* ---------- 音浪形态二：波浪线 = 贴着基线的单侧脊线 ----------
      参考图实测（1296×660 的底部波形带，逐列取亮度 >168 的像素）：648 个采样列里 387 列的
@@ -292,8 +309,16 @@
     max: 84,        /* 峰顶上限（含律动放大后夹取），留 8 单位给描边与光晕 */
     liveMin: 0.86,  /* 电平归零时的缩放：静段略塌，但仍是读得出的脊 */
     liveSpan: 0.62, /* 电平打满时多抬起来的那一截 */
-    beat: 5         /* 拍点给整条线的地基抬升（viewBox 单位） */
+    beat: 5,        /* 拍点给整条线的地基抬升（viewBox 单位） */
+    restAmp: 0      /* 没在出声时整条线贴回基线：0 = 一条平线（见 paintWaveRidge 的静止轴） */
   };
+  /**
+   * 静止（暂停 / 停止 / 没有曲目）那一档的三条渲染路共用常量：
+   * 竖条压在行高的 6%，脊线的峰高缩放取 RIDGE.restAmp（=0，即平线），
+   * 缓动系数与落码 `components/WaveProgress.tsx` 的 REST_EASE / REST_EPS 同值——
+   * 「平直」是产品口径，但落回过程仍然缓一档，避免看着像断线。
+   */
+  var WAVE_REST_PCT = 6, REST_EASE = 0.18, REST_EPS = 0.002;
   /* 位置 → 电平：连续插值而不是取整档，12 档在 110 个采样点上会露出台阶 */
   function ridgeScale(i, n, bands) {
     if (!bands) return 1;
@@ -308,13 +333,14 @@
     if (v <= RIDGE.cut) return (v / RIDGE.cut) * RIDGE.dead;
     return RIDGE.dead + Math.pow((v - RIDGE.cut) / (1 - RIDGE.cut), RIDGE.pow) * RIDGE.shape;
   }
-  function ridgePoints(n, src, seed, bands, lift) {
+  function ridgePoints(n, src, seed, bands, lift, amp) {
     var pts = [];
+    var k = amp === undefined ? 1 : amp;   /* 静止因子：0 = 平线，1 = 完全按包络起峰 */
     for (var i = 0; i < n; i++) {
       var v = Math.min(1, Math.max(0, src[Math.floor(i / n * src.length)] || 0));
       var jit = 1 + (hash01(i, seed) * 2 - 1) * 0.12;   /* ±12% 确定性抖动，避免机械等幅 */
       var a = (RIDGE.rest + ridgeRelief(v) * jit) * ridgeScale(i, n, bands);
-      pts.push([i / (n - 1) * 1000, RIDGE.base - Math.min(RIDGE.max, a) - (lift || 0)]);
+      pts.push([i / (n - 1) * 1000, RIDGE.base - Math.min(RIDGE.max, a) * k - (lift || 0) * k]);
     }
     return pts;
   }
@@ -339,26 +365,27 @@
     }
     return out;
   }
-  var ridgeN = 0, ridgeSeed = 0, ridgeStatic = true;
+  var ridgeN = 0, ridgeSeed = 0, ridgeAmp = 1;
   function buildWaveLine(w, src) {
     ridgeN = Math.max(40, Math.min(150, Math.round(w / 9)));
     ridgeSeed = ridgeSeedOf();
     if (!src || !src.length) return;
-    /* 未播层＝静态地图，只在建线时画一次；已播层由 paintWaveRidge 逐帧顶上 */
-    $('#wavePathIdle').setAttribute('d', smoothPath(ridgePoints(ridgeN, src, ridgeSeed, null, 0)));
-    ridgeStatic = false;
-    paintWaveLine(null, 0);
+    /* 未播层＝静态地图，只在建线时画一次；已播层由 paintWaveRidge 逐帧顶上。
+       两层都吃当前静止因子：暂停中重建线（切歌 / 改宽度）不该画出一条起峰的线 */
+    $('#wavePathIdle').setAttribute('d', smoothPath(ridgePoints(ridgeN, src, ridgeSeed, null, 0, ridgeAmp)));
+    paintWaveLine(null, 0, ridgeAmp);
   }
   function ridgeSeedOf() {
     var id = String(track().id || ''), seed = 0;
     for (var c = 0; c < id.length; c++) seed += id.charCodeAt(c);
     return seed;
   }
-  /* bands 传 null 即退回静态包络：暂停、`data-motion="off"`、首帧之前都是这一态 */
-  function paintWaveLine(bands, lift) {
+  /* bands 传 null 即不吃实时电平（只按包络），首帧之前与减少动画都是这一态；
+     amp 传 0 则整条贴回基线——暂停 / 停止的平线由此给出 */
+  function paintWaveLine(bands, lift, amp) {
     var t = track(), src = t.wave;
     if (!ridgeN || !src || !src.length) return;
-    var play = ridgePoints(ridgeN, src, ridgeSeed, bands, lift);
+    var play = ridgePoints(ridgeN, src, ridgeSeed, bands, lift, amp);
     $('#wavePathPlay').setAttribute('d', smoothPath(play));
     $('#waveHead').setAttribute('cy', ridgeYAt(play, t.dur ? state.time / t.dur : 0).toFixed(1));
   }
@@ -368,10 +395,25 @@
        这条吃 96bpm 合成电平的 SVG 就停在最后一帧，不再逐帧白烧一次路径。 */
     var vd = document.documentElement.dataset;
     if (vd.viz === 'now' && vd.vizLive === '1') return;
-    if (!state.playing) { if (!ridgeStatic) { paintWaveLine(null, 0); ridgeStatic = true; } return; }
-    ridgeStatic = false;
+    /* 静止轴：没在出声就把峰高缩放朝 RIDGE.restAmp 缓动到平线，播放才回 1。
+       平直是产品口径——暂停 / 停止时这一行读得出「没在播」，而不是定格成这首歌的波形。 */
+    var goal = state.playing ? 1 : RIDGE.restAmp;
+    var delta = goal - ridgeAmp;
+    var next = Math.abs(delta) < REST_EPS ? goal : ridgeAmp + delta * REST_EASE;
+    var moved = next !== ridgeAmp;
+    ridgeAmp = next;
+    /* 已经躺平就别每帧重写同一条平线：目标与现值都是 restAmp，形状不会变 */
+    if (!moved && goal === RIDGE.restAmp) return;
+    /* 未播层跟着静止因子走（不吃电平，只跟着一起躺平），否则回落途中两条会错开一截 */
+    if (moved) {
+      var src = track().wave;
+      if (ridgeN && src && src.length) {
+        $('#wavePathIdle').setAttribute('d', smoothPath(ridgePoints(ridgeN, src, ridgeSeed, null, 0, next)));
+      }
+    }
     var spb = 60 / 96;
-    paintWaveLine(ridgeLevels(t), Math.pow(1 - Math.min(1, (t % spb) / spb), 2.6) * RIDGE.beat);
+    paintWaveLine(state.playing ? ridgeLevels(t) : null,
+      state.playing ? Math.pow(1 - Math.min(1, (t % spb) / spb), 2.6) * RIDGE.beat : 0, next);
   }
   var lastPlayed = -1, lastLineX = -1;
   function paintWave(force) {
@@ -588,10 +630,12 @@
     $('#npTags').innerHTML = tags.join('');
     $('#npHiRes').hidden = !(t.spec.bits >= 24);
 
-    /* 封面（双层交叉淡入） */
+    /* 封面（双层交叉淡入）：专辑没封面时背景仍要有那一层，用默认氛围底顶上（DEFAULT_BG）。
+       它换的是**同一层的图**，不是新增一层常驻清晰的底，所以虚化滑杆、饱和度/压暗与
+       海报压暗层对它同样生效；本稿每盘都有封面，这条分支是写下来给落码对齐用的。 */
     var next = $('#stageArt').classList.contains('is-on') ? $('#stageArt2') : $('#stageArt');
     var other = next === $('#stageArt') ? $('#stageArt2') : $('#stageArt');
-    next.style.backgroundImage = 'url("' + al.art + '")';
+    next.style.backgroundImage = 'url("' + (al.art || DEFAULT_BG) + '")';
     next.classList.add('is-on'); other.classList.remove('is-on');
     $('#discArt').src = al.art;
     $('#discArt').alt = '《' + t.title + '》专辑封面';
@@ -1824,6 +1868,7 @@
     $('#tonearm').classList.toggle('is-on', on);
     $('#btnPlay').setAttribute('aria-label', on ? '暂停 (空格)' : '播放 (空格)');
     $('#liveRegion').textContent = (on ? '已播放 ' : '已暂停 ') + track().title;
+    applyWaveRest();   /* 音浪行：暂停即压平，播放才起落（见 buildWave 的静止轴） */
   }
   function togglePlay() { setPlaying(!state.playing); }
 

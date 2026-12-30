@@ -215,6 +215,31 @@ describe('SpectrumCanvas · 冻结态与进度', () => {
     expect(live()).toBe('0');
   });
 
+  it('减弱动效且没在出声：交还静态柱（画布不挂着接管标志画一条平地）', () => {
+    act(() => {
+      usePlayerStore.getState().setMotion(true);
+      usePlayerStore.getState().setPlaying(false);
+    });
+    mountRow();
+    pumpLevelFrame();
+    /* 静止判据与 WaveProgress 同源：没在出声就不由画布表达，那一行由 CSS 静态柱压平成同一条带 */
+    expect(live()).toBe('0');
+    expect(paint.clear).toBe(0);
+  });
+
+  it('动画态暂停：仍由画布顶着这一行（平带由内核的静止因子画出来）', async () => {
+    await withAnalyser();
+    mountRow();
+    pumpLevelFrame();
+    pumpLevelFrame();
+    expect(live()).toBe('1');
+    act(() => usePlayerStore.getState().setPlaying(false));
+    pumpLevelFrame();
+    /* 关动效那一支才交还；跑帧这一支继续接管，否则 CSS 柱子会带着另一套高度插进来 */
+    expect(live()).toBe('1');
+    expect(paint.clear).toBeGreaterThan(0);
+  });
+
   it('冻结态下 seek 也要重画静帧（播放头是这一行的进度反馈，不能停在原地）', () => {
     act(() => usePlayerStore.getState().setMotion(true));
     mountRow();

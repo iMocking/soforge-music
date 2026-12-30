@@ -139,6 +139,26 @@ export function buildBars(src: number[], width: number, seed: number, bands = WA
   return bars;
 }
 
+/**
+ * 没有包络可读时的柱形（曲库为空、还没选曲）：条数、分带、逐条增益都与 `buildBars` 同式，
+ * 只有高度换成静止那一档。渲染期还会按静止态再压一次高度（`WaveProgress` 的 `rest`），
+ * 所以这里给的是「列数与真柱对得上」的底形，而不是另一种形制。
+ */
+export function restBars(width: number, bands = WAVE_BANDS): WaveBarSpec[] {
+  const n = barCountForWidth(width);
+  const out: WaveBarSpec[] = [];
+  for (let i = 0; i < n; i++) {
+    out.push({
+      heightPct: WAVE_REST_BAR_PCT,
+      wd: 1050,
+      wdl: 0,
+      band: bandOfIndex(i, n, bands),
+      amp: 1,
+    });
+  }
+  return out;
+}
+
 /* ---------- 波浪线：贴着基线的单侧脊线 ----------
    参考图实测（1296×660 的底部波形带，逐列取亮度 >168 的像素）：648 个采样列里 387 列的描边
    **下缘**恒落在同一条 y=88 上，69% 的列贴地 ≤1px，其余是稀疏的圆头峰——最高的那枚在 85% 宽度处，
@@ -162,7 +182,16 @@ export const WAVE_RIDGE = {
 /** 拍点给整条线的地基抬升上限（viewBox 单位）：峰夹在 `max` 以内，抬升在夹取之后另加 */
 export const WAVE_RIDGE_BEAT_LIFT = 5;
 
-/** 一帧的律动输入：缺省即静态包络（暂停、冻结、首帧之前都是这一态） */
+/**
+ * 静止（没在出声）时整条脊线贴回基线：`amp` 是峰高与拍点抬升共用的缩放，0 = 一条平线。
+ * 平直而不是「留在最后一帧的活形状」是产品口径——暂停 / 停止 / 没有曲目时这一行必须读得出
+ * 「没在播」，只有播放才起峰律动（见根 README「界面收敛」）。
+ */
+export const WAVE_RIDGE_REST_AMP = 0;
+/** 静止时竖条的同一档高度（`--wave-h` 的百分比）：与频谱画布那条平梳齿同量级，读成一条细带 */
+export const WAVE_REST_BAR_PCT = 6;
+
+/** 一帧的律动输入：缺省即静态包络（冻结、首帧之前都是这一态） */
 export interface RidgeLive {
   /** 12 档实时电平（0..1），来自 `hooks/useAudioLevels` 每帧写出的同一组读数 */
   bands?: readonly number[] | null;
@@ -170,6 +199,12 @@ export interface RidgeLive {
   mix?: number;
   /** 拍点抬升（viewBox 单位，调用方按 `WAVE_RIDGE_BEAT_LIFT` 缩放好再传） */
   lift?: number;
+  /**
+   * 峰高缩放（0..1，缺省 1）：调用方用它表达静止态。传 0 ⇒ 每个采样点都落在基线，
+   * 画出来就是一条平线；传 1 ⇒ 完全按包络起峰。暂停 / 停止 / 无曲目传 0（`WAVE_RIDGE_REST_AMP`）。
+   * 与 `bands` 是两件事：`bands` 只改「同一张地图呼吸多深」，`amp` 决定「这张地图画不画」。
+   */
+  amp?: number;
 }
 
 /**
@@ -196,7 +231,9 @@ function ridgeRelief(v: number): number {
   return WAVE_RIDGE.dead + Math.pow(t, WAVE_RIDGE.pow) * WAVE_RIDGE.shape;
 }
 
-/* 单点 y：路径与播放头共用这一份公式，保证游标正好落在画出的线上 */
+/* 单点 y：路径与播放头共用这一份公式，保证游标正好落在画出的线上。
+   `amp`（静止因子）同时缩峰高与拍点抬升——传 0 时两点都落在基线，整条就是平线，
+   而不是「峰还在、只是不抖」。 */
 function ridgeY(src: number[], n: number, i: number, seed: number, live?: RidgeLive): number {
   const v = Math.min(1, Math.max(0, src[Math.floor((i / n) * src.length)] ?? 0.5));
   const jit = 1 + (hash01(i, seed) * 2 - 1) * WAVE_RIDGE.jitter;
@@ -206,7 +243,8 @@ function ridgeY(src: number[], n: number, i: number, seed: number, live?: RidgeL
     const mix = live?.mix ?? 1;
     a *= WAVE_RIDGE.liveMin + WAVE_RIDGE.liveSpan * mix * ridgeGainAt(i, n, bands);
   }
-  return WAVE_RIDGE.base - Math.min(WAVE_RIDGE.max, a) - (live?.lift ?? 0);
+  const amp = live?.amp ?? 1;
+  return WAVE_RIDGE.base - Math.min(WAVE_RIDGE.max, a) * amp - (live?.lift ?? 0) * amp;
 }
 
 /* 唯一的采样源：`buildWaveLinePath` 与 `waveLineYAt*` 都吃这组点 */
@@ -221,6 +259,26 @@ export function waveLinePoints(src: number[], width: number, seed = 0, live?: Ri
 
 export function buildWaveLinePath(src: number[], width: number, seed = 0, live?: RidgeLive): string {
   return smoothPath(waveLinePoints(src, width, seed, live));
+}
+
+/**
+ * 平直脊线的采样点：横坐标与 `waveLinePoints` 同式（等距铺满 1000），纵坐标恒为基线。
+ * 没有包络可画时（曲库为空、还没选曲）用它顶上这一行的形制——静止态本来就是一条平线，
+ * 于是「有曲目但暂停」与「没有曲目」读起来是同一件事，而不是一个空盒。
+ * 走 `smoothPath` 而不是 `M…L…`：共线点经过 Catmull-Rom 仍是直线，但点数与横坐标与活帧一致，
+ * 播放头那条解算（`waveLineYAtPoints`）与已播层裁剪才不用分两套口径。
+ */
+export function flatRidgePoints(width: number): Array<[number, number]> {
+  const raw = lineCountForWidth(width);
+  const count = Number.isFinite(raw) ? Math.floor(raw) : 0;
+  if (count < 2) return [];
+  const pts: Array<[number, number]> = [];
+  for (let i = 0; i < count; i++) pts.push([(i / (count - 1)) * X_SPAN, WAVE_RIDGE.base]);
+  return pts;
+}
+
+export function flatRidgePath(width: number): string {
+  return smoothPath(flatRidgePoints(width));
 }
 
 /* 折线的三次贝塞尔求值：start/c1/c2/end 与写入 d 属性的四个坐标同源 */

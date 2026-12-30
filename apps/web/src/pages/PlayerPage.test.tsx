@@ -1269,3 +1269,78 @@ describe('PlayerPage · 收藏（playlistStore 唯一真源）', () => {
     expect(document.querySelector('#favCount')?.textContent).toBe('1');
   });
 });
+
+describe('PlayerPage · 默认背景与空态版式', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    resetPlayerStore();
+    usePlaylistStore.getState().resetLibrary();
+    resetFavoritesBootstrap();
+    clearToken();
+    vi.unstubAllGlobals();
+    document.documentElement.removeAttribute('style');
+    /* 曲库请求一律回空表：断言的是「这一屏没内容时长什么样」，不给网络结果掺话 */
+    stubFavorites(async () => apiResponse(200, { data: { tracks: [] } }));
+  });
+
+  const activeArt = (): string =>
+    (document.querySelector('.stage__art.is-on, .stage__art2.is-on') as HTMLElement | null)?.style.backgroundImage ?? '';
+
+  it('没有当前曲目：背景用默认那张氛围底，不是空场', () => {
+    act(() => resetPlayerStore({ seed: false }));
+    renderApp();
+    expect(activeArt()).toContain('default-bg.png');
+  });
+
+  it('本地曲目没有封面：背景同样落回默认图', () => {
+    renderApp();
+    /* 夹具是本地曲目：albumFaceOf 对非远端一律不给 art（不许借别人的封面） */
+    expect(usePlayerStore.getState().tracks.length).toBeGreaterThan(0);
+    expect(activeArt()).toContain('default-bg.png');
+  });
+
+  it('远端曲目带封面：背景用那张封面，默认图只顶缺位', () => {
+    act(() => {
+      const remote = remoteTrack(0);
+      const store = usePlayerStore.getState();
+      store.setTracks([remote], 'remote');
+      store.playTrack(remote);
+    });
+    renderApp();
+    expect(activeArt()).toContain('https://cdn.example/r0.jpg');
+    expect(activeArt()).not.toContain('default-bg.png');
+  });
+
+  it('空态保留完整版式：槽位一个不少，填的都是诚实文案', () => {
+    act(() => resetPlayerStore({ seed: false }));
+    renderApp();
+    expect(document.querySelector('#npTitle')?.textContent).toBe('没有正在播放的曲目');
+    expect(document.querySelector('#npIndex')?.textContent?.trim()).toBe('00 / 00');
+    expect(document.querySelector('#specCodec')?.textContent).toBe('规格未加载');
+    expect(document.querySelector('#specRate')?.textContent).toBe('—');
+    expect(document.querySelector('#npTags')?.textContent).toBe('未加载');
+    expect(document.querySelector('#npPlays')?.textContent).toBe('未选择曲目');
+    /* 艺人 / 专辑那两枚链接不给：点了什么也没有，那是假入口 */
+    expect(document.querySelector('#npArtist')).toBeNull();
+    expect(document.querySelector('#npAlbum')).toBeNull();
+    expect(document.querySelector('.np__artist')?.textContent).toBe('曲库加载后选择一首歌开始播放');
+    expect(document.querySelector('#lyPreview')?.textContent).toContain('曲库加载后选择一首歌查看歌词');
+    /* 动作按钮在场但禁用：版式不减，也不给一条会失败的承诺 */
+    for (const id of ['btnLike', 'btnDownload', 'btnShare']) {
+      expect(document.querySelector('#' + id)).not.toBeNull();
+      expect(document.querySelector('#' + id)).toBeDisabled();
+    }
+    /* 音浪行也留着（等高平带，见 WaveProgress.test），不塌成空白 */
+    expect(document.querySelectorAll('.wave__bar').length).toBeGreaterThan(0);
+  });
+
+  it('空态不再走另一套居中布局：`.np` 的两大块与进度线都在', () => {
+    act(() => resetPlayerStore({ seed: false }));
+    renderApp();
+    expect(document.querySelector('.np .disc-wrap')).not.toBeNull();
+    expect(document.querySelector('.np .lyric-preview')).not.toBeNull();
+    expect(document.querySelector('#disc')).not.toBeNull();
+    expect(document.querySelector('#seekLine, .np__seek')).not.toBeNull();
+    expect(document.querySelector('.np--empty')).toBeNull();
+  });
+});

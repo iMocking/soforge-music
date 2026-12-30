@@ -251,7 +251,7 @@
     /* 窄机身里 6.2px/根会挤成一片，下限压到 44 根保证读得出节奏 */
     var n = Math.max(44, Math.min(120, Math.round(w / 6.2)));
     var src = track().wave;
-    if (window.SM_VIZ) SM_VIZ.envelope(src);   /* 暂停时柱高回落到这条包络，而不是趴平 */
+    if (window.SM_VIZ) SM_VIZ.envelope(src);   /* 冻结静帧的柱形真源；跑帧路径的暂停不再回落它（见 viz.js 的 restE） */
     host.innerHTML = '';
     waveEls = [];
     var frag = document.createDocumentFragment();
@@ -259,7 +259,9 @@
       var v = src[Math.floor(i / n * src.length)];
       var b = document.createElement('span');
       b.className = 'wave__bar';
-      b.style.height = (16 + v * 84) + '%';
+      /* 包络那一档高度存一份：恢复播放时按它复位，不必重算一次 buildWave（口径同 app.js） */
+      b.dataset.h = (16 + v * 84).toFixed(2);
+      b.style.height = (state.playing ? Number(b.dataset.h) : WAVE_REST_PCT) + '%';
       frag.appendChild(b);
       waveEls.push(b);
     }
@@ -269,7 +271,16 @@
   }
   /* 波浪线 = 贴着基线的单侧脊线，几何与律动口径同 scripts/app.js（那边有逐条实测注释）。
      机身 `--wave-h: 40px`，采样点上限压到 110 根，避免窄屏上峰被抹成一片。 */
-  var RIDGE = { base: 92, rest: 2, cut: 0.55, dead: 10, shape: 50, pow: 1.35, max: 84, liveMin: 0.86, liveSpan: 0.62, beat: 5 };
+  var RIDGE = { base: 92, rest: 2, cut: 0.55, dead: 10, shape: 50, pow: 1.35, max: 84, liveMin: 0.86, liveSpan: 0.62, beat: 5, restAmp: 0 };
+  /* 静止那一档与缓动系数：与 app.js / styles/player.css 同一组值，机身不给第二套口径 */
+  var WAVE_REST_PCT = 6, REST_EASE = 0.18, REST_EPS = 0.002;
+  /** 静止轴（竖条）：没在出声整排压到 WAVE_REST_PCT，恢复播放按各自包络高度复位 */
+  function applyWaveRest() {
+    for (var i = 0; i < waveEls.length; i++) {
+      var el = waveEls[i];
+      el.style.height = (state.playing ? Number(el.dataset.h) : WAVE_REST_PCT) + '%';
+    }
+  }
   function ridgeScale(i, n, bands) {
     if (!bands) return 1;
     var pos = n > 1 ? i / (n - 1) * (bands.length - 1) : 0;
@@ -281,13 +292,14 @@
     if (v <= RIDGE.cut) return (v / RIDGE.cut) * RIDGE.dead;
     return RIDGE.dead + Math.pow((v - RIDGE.cut) / (1 - RIDGE.cut), RIDGE.pow) * RIDGE.shape;
   }
-  function ridgePoints(n, src, seed, bands, lift) {
+  function ridgePoints(n, src, seed, bands, lift, amp) {
     var pts = [];
+    var k = amp === undefined ? 1 : amp;   /* 静止因子：0 = 平线，1 = 完全按包络起峰 */
     for (var i = 0; i < n; i++) {
       var v = Math.min(1, Math.max(0, src[Math.floor(i / n * src.length)] || 0));
       var jit = 1 + (hash01(i, seed) * 2 - 1) * 0.12;
       var a = (RIDGE.rest + ridgeRelief(v) * jit) * ridgeScale(i, n, bands);
-      pts.push([i / (n - 1) * 1000, RIDGE.base - Math.min(RIDGE.max, a) - (lift || 0)]);
+      pts.push([i / (n - 1) * 1000, RIDGE.base - Math.min(RIDGE.max, a) * k - (lift || 0) * k]);
     }
     return pts;
   }
@@ -309,24 +321,24 @@
     }
     return out;
   }
-  var ridgeN = 0, ridgeSeed = 0, ridgeStatic = true;
+  var ridgeN = 0, ridgeSeed = 0, ridgeAmp = 1;
   function buildWaveLine(w, src) {
     ridgeN = Math.max(36, Math.min(110, Math.round(w / 9)));
     ridgeSeed = ridgeSeedOf();
     if (!src || !src.length) return;
-    $('#mWavePathIdle').setAttribute('d', smoothPath(ridgePoints(ridgeN, src, ridgeSeed, null, 0)));
-    ridgeStatic = false;
-    paintWaveLine(null, 0);
+    /* 两层都吃当前静止因子：暂停中重建线（切歌 / 转屏）不该画出一条起峰的线 */
+    $('#mWavePathIdle').setAttribute('d', smoothPath(ridgePoints(ridgeN, src, ridgeSeed, null, 0, ridgeAmp)));
+    paintWaveLine(null, 0, ridgeAmp);
   }
   function ridgeSeedOf() {
     var id = String(track().id || ''), seed = 0;
     for (var c = 0; c < id.length; c++) seed += id.charCodeAt(c);
     return seed;
   }
-  function paintWaveLine(bands, lift) {
+  function paintWaveLine(bands, lift, amp) {
     var t = track(), src = t.wave;
     if (!ridgeN || !src || !src.length) return;
-    var play = ridgePoints(ridgeN, src, ridgeSeed, bands, lift);
+    var play = ridgePoints(ridgeN, src, ridgeSeed, bands, lift, amp);
     $('#mWavePathPlay').setAttribute('d', smoothPath(play));
     $('#mWaveHead').setAttribute('cy', ridgeYAt(play, t.dur ? state.time / t.dur : 0).toFixed(1));
   }
@@ -335,10 +347,23 @@
     /* 同 app.js:367：画布接管这一行时，吃合成电平的 SVG 停在最后一帧。 */
     var vd = document.documentElement.dataset;
     if (vd.viz === 'now' && vd.vizLive === '1') return;
-    if (!state.playing) { if (!ridgeStatic) { paintWaveLine(null, 0); ridgeStatic = true; } return; }
-    ridgeStatic = false;
+    /* 静止轴：暂停 / 停止把峰高缩放缓动到 RIDGE.restAmp（=0，一条平线），播放才回 1。
+       平直是产品口径，不是定格成这首歌的波形；缓动落点与竖条、画布同一条判据。 */
+    var goal = state.playing ? 1 : RIDGE.restAmp;
+    var delta = goal - ridgeAmp;
+    var next = Math.abs(delta) < REST_EPS ? goal : ridgeAmp + delta * REST_EASE;
+    var moved = next !== ridgeAmp;
+    ridgeAmp = next;
+    if (!moved && goal === RIDGE.restAmp) return;   /* 已经躺平就别每帧重写同一条平线 */
     var spb = 60 / 96;
-    paintWaveLine(ridgeLevels(t), Math.pow(1 - Math.min(1, (t % spb) / spb), 2.6) * RIDGE.beat);
+    if (moved) {
+      var idle = track().wave;
+      if (ridgeN && idle && idle.length) {
+        $('#mWavePathIdle').setAttribute('d', smoothPath(ridgePoints(ridgeN, idle, ridgeSeed, null, 0, next)));
+      }
+    }
+    paintWaveLine(state.playing ? ridgeLevels(t) : null,
+      state.playing ? Math.pow(1 - Math.min(1, (t % spb) / spb), 2.6) * RIDGE.beat : 0, next);
   }
   var lastPlayed = -1, lastLineX = -1;
   function paintWave(force) {
@@ -591,6 +616,7 @@
     $('#mMiniPlay').setAttribute('aria-label', on ? '暂停' : '播放');
     $('#mMiniPlay').querySelector('use').setAttribute('href', on ? '#i-pause' : '#i-play');
     $('#mLive').textContent = (on ? '已播放 ' : '已暂停 ') + track().title;
+    applyWaveRest();   /* 音浪行：暂停即压平，播放才起落（口径同 app.js 的 setPlaying） */
   }
   function togglePlay() { setPlaying(!state.playing); }
 

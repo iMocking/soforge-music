@@ -20,6 +20,13 @@
  * AudioContext 被策略拦住、帧耗时降到停画）时把 `data-viz-live` 落回 0，静态柱回来顶着，
  * 这一行始终看得见已播底色（seek 不在这里，在右栏那根进度线 `components/SeekLine.tsx`；
  * 画布自己是 `aria-hidden` 的孩子，不参与可访问性树）。
+ *
+ * **静止口径**：没有在出声（暂停 / 停止 / 没选曲 / 引擎被拦）时这一行是**平直**的。
+ * 画布这一路的实现是内核的静止因子 `restMix` 把整排柱高压到 `restMinH`（行高的 6%，
+ * 与 CSS 静态柱的 `WAVE_REST_BAR_PCT`、波浪线的 `WAVE_RIDGE_REST_AMP` 同一条判据），
+ * 于是三条渲染路读出来是同一件事，不会出现「线平了柱还鼓着」。
+ * 关动效时同一条判据换个落点：没在出声就不摆静帧、直接把这一行交还 CSS 静态柱
+ * （挂着接管标志画一条平地，等于让画布与静态柱各说一套）。
  */
 
 import { useEffect, useRef } from 'react';
@@ -149,16 +156,25 @@ export function SpectrumCanvas() {
       /* total 拿不到时传 -1 = 不按进度分色（整排按已播着色），而不是假装在 0 秒 */
       const ratio = track && total > 0 ? clamp(st.time / total, 0, 1) : -1;
       engine.setProgress(ratio);
-      /* 静止包络就是 CSS 静态柱的柱高真源（track.wave，逐条 0..1）——暂停/冻结时回落给它，
-         这一行才不会从「波形」变成「一条平地」 */
+      /**
+       * 这一帧到底有没有在出声：暂停 / 停止 / 没选曲 / 音频图被策略拦住都算「没有」。
+       * 动画态喂 `advance`（静止因子往 0 还是往 1 走），冻结态则直接当闸门用——没在出声
+       * 就不摆静帧而是交还 CSS 静态柱，那一路靠 `rest` 已经压平成同一条带。
+       * 判据与 `WaveProgress` 的 `rest` 谓词逐字同形（外加引擎状态那一档，因为画布还要
+       * 区分「没在播」与「在播但读不到谱」，后者要交还 CSS 而不是画平地）。
+       */
+      const audible = st.playing && !!track && audioEngine.getState() !== 'blocked';
+      /* 包络只在「关动效 + 真在出声」那张静帧里顶上来；跑帧路径的暂停不再回落它，
+         而是按 decay 落柱高、按 restMix 把底高换到静止档，终态与 CSS 静态柱同一档高度 */
       engine.setEnvelope(track?.wave?.length ? track.wave : null);
 
       if (levelsFrozen()) {
         /* 减弱动效（store.motion 轴 / 系统 prefers-reduced-motion）：不推时间，只摆一张静帧。
-           有静止包络可摆才接管，否则交还静态柱——平地不是「这首歌的波形」。
+           只在**真在出声**时才摆——静止态交还 CSS 静态柱，那一路靠 rest 已经压平成同一条带，
+           不必让画布挂着接管标志画一条平地；有包络可摆才谈得上「这首歌的波形」。
            去重键里带上播放头那一档：这一行的底色就是进度反馈，冻结态下 seek 也得看得见 */
         last = NO_TS;
-        if (!engine.ok || !track?.wave?.length) {
+        if (!audible || !engine.ok || !track?.wave?.length) {
           setLive(false);
           return;
         }
@@ -169,7 +185,6 @@ export function SpectrumCanvas() {
         return;
       }
       stillKey = '';
-      const audible = st.playing && !!track && audioEngine.getState() !== 'blocked';
       const now = performance.now();
       const dt = last === NO_TS ? FIRST_DT : now - last;
       last = now;

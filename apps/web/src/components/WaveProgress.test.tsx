@@ -4,7 +4,7 @@ import { WaveProgress } from './WaveProgress';
 import { resetPlayerStore } from '../test/utils';
 import { usePlayerStore } from '../store/playerStore';
 import { pumpLevelFrame, resetAudioLevels } from '../hooks/useAudioLevels';
-import { WAVE_BANDS, WAVE_RIDGE, bandOfIndex, waveBandVar } from '../lib/wave';
+import { WAVE_BANDS, WAVE_RIDGE, WAVE_REST_BAR_PCT, bandOfIndex, waveBandVar } from '../lib/wave';
 
 /**
  * 竖条律动的**接线**锁：hooks/useAudioLevels 每帧往 <html> 写 12 档 `--lvl-b*`，
@@ -56,10 +56,50 @@ describe('WaveProgress · 律动通道绑定', () => {
     second.unmount();
   });
 
-  it('没有曲目时不画竖条（空包络不再喂给 buildBars）', () => {
+  it('没有曲目时画一条等高平带：列数照行宽铺满，不留空行', () => {
     resetPlayerStore({ seed: false });
     const { container } = render(<WaveProgress />);
-    expect(container.querySelectorAll('.wave__bar')).toHaveLength(0);
+    const bars = Array.from(container.querySelectorAll<HTMLElement>('.wave__bar'));
+    /* 早先这里断言「没有曲目就没有条」，即整行塌成空白——与「版式一套不减」的口径冲突：
+       没选曲时这一行仍是一排同列数的静止带，读得出「这里还没有内容」而不是「这里坏了」 */
+    expect(bars.length).toBeGreaterThan(0);
+    const heights = bars.map((el) => el.style.getPropertyValue('height'));
+    expect(new Set(heights)).toEqual(new Set([`${WAVE_REST_BAR_PCT}%`]));
+    /* 律动通道仍然按位置绑好：起播那一刻不用重排就能吃上电平 */
+    expect(new Set(bars.map((el) => el.style.getPropertyValue('--lv'))).size).toBe(WAVE_BANDS);
+  });
+
+  it('暂停与停止把竖条压平，只有播放才按包络起落', () => {
+    const store = usePlayerStore.getState();
+    /* 夹具曲目本身有高有低，先确认静态包络不是平的（否则下面的「等高」断言可以永远成立） */
+    const live = render(<WaveProgress />);
+    const liveHeights = Array.from(live.container.querySelectorAll<HTMLElement>('.wave__bar')).map(
+      (el) => el.style.getPropertyValue('height'),
+    );
+    expect(store.playing).toBe(true);
+    expect(new Set(liveHeights).size).toBeGreaterThan(1);
+    live.unmount();
+
+    act(() => usePlayerStore.getState().setPlaying(false));
+    const paused = Array.from(
+      render(<WaveProgress />).container.querySelectorAll<HTMLElement>('.wave__bar'),
+    ).map((el) => el.style.getPropertyValue('height'));
+    expect(new Set(paused)).toEqual(new Set([`${WAVE_REST_BAR_PCT}%`]));
+    expect(paused).toHaveLength(liveHeights.length);
+  });
+
+  it('播放中途暂停：下一批条由渲染直接给静止档，不等电平帧补刀', () => {
+    const view = render(<WaveProgress />);
+    const before = Array.from(view.container.querySelectorAll<HTMLElement>('.wave__bar')).map(
+      (el) => el.style.getPropertyValue('height'),
+    );
+    act(() => usePlayerStore.getState().setPlaying(false));
+    const after = Array.from(view.container.querySelectorAll<HTMLElement>('.wave__bar')).map(
+      (el) => el.style.getPropertyValue('height'),
+    );
+    /* 竖条走 React 的 style（不像线形要逐帧改 d），所以暂停那一刻就已经是平带 */
+    expect(new Set(after)).toEqual(new Set([`${WAVE_REST_BAR_PCT}%`]));
+    expect(new Set(before)).not.toEqual(new Set([`${WAVE_REST_BAR_PCT}%`]));
   });
 });
 
@@ -227,5 +267,59 @@ describe('WaveProgress · 波浪线逐帧律动', () => {
     pumpLevelFrame();
     pumpLevelFrame();
     expect(dOf(container, 'wavePathPlay')).toBe(idle);
+  });
+
+  it('暂停把线压回基线：已播层、未播层与游标都贴同一条平线', () => {
+    act(() => usePlayerStore.getState().setPlaying(false));
+    const { container } = render(<WaveProgress />);
+    const onLine = (id: string): number[] => pathSamples(dOf(container, id)).map((p) => p[1]);
+    for (const id of ['wavePathIdle', 'wavePathPlay']) {
+      const ys = onLine(id);
+      expect(ys.length).toBeGreaterThan(2);
+      for (const y of ys) expect(Math.abs(y - WAVE_RIDGE.base)).toBeLessThan(0.05);
+    }
+    /* 游标也贴平线，不给一个悬在半空的点 */
+    expect(Number(container.querySelector('#waveHead')?.getAttribute('cy'))).toBeCloseTo(WAVE_RIDGE.base, 1);
+    /* 电平帧继续来也不该自己鼓起来：静止因子已经是 0，重画与否都不改变形状 */
+    const idle = dOf(container, 'wavePathIdle');
+    pumpLevelFrame();
+    pumpLevelFrame();
+    expect(dOf(container, 'wavePathPlay')).toBe(idle);
+  });
+
+  it('播放途中切暂停：线缓动躺平，不是一帧砸平', () => {
+    const { container } = render(<WaveProgress />);
+    pumpLevelFrame();
+    const relief = (id: string): number[] =>
+      pathSamples(dOf(container, id)).map((p) => WAVE_RIDGE.base - p[1]);
+    /* 前提：在播时确实按包络起峰，否则「躺平」无从谈起 */
+    const played = relief('wavePathPlay');
+    expect(Math.max(...played)).toBeGreaterThan(4);
+    expect(Math.max(...relief('wavePathIdle'))).toBeGreaterThan(4);
+
+    act(() => usePlayerStore.getState().setPlaying(false));
+    pumpLevelFrame();
+    const one = Math.max(...relief('wavePathPlay'));
+    /* 一帧只退一档（REST_EASE 0.18）：既在回落，又还没躺平 */
+    expect(one).toBeLessThan(Math.max(...played));
+    expect(one).toBeGreaterThan(1);
+    /* 未播层同步缓动，否则两条 path 会在回落途中错开一截 */
+    expect(Math.max(...relief('wavePathIdle'))).toBeLessThan(Math.max(...played));
+
+    for (let i = 0; i < 60; i++) pumpLevelFrame();
+    for (const id of ['wavePathPlay', 'wavePathIdle']) {
+      for (const r of relief(id)) expect(Math.abs(r)).toBeLessThan(0.05);
+    }
+  });
+
+  it('没有曲目时线形同样是一条平线（不是空 svg）', () => {
+    resetPlayerStore({ seed: false });
+    const { container } = render(<WaveProgress />);
+    const d = dOf(container, 'wavePathPlay');
+    expect(d).not.toBe('');
+    const ys = pathSamples(d).map((p) => p[1]);
+    expect(ys.length).toBeGreaterThan(2);
+    for (const y of ys) expect(y).toBeCloseTo(WAVE_RIDGE.base, 1);
+    expect(dOf(container, 'wavePathIdle')).toBe(d);
   });
 });

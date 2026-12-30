@@ -208,7 +208,13 @@
 .wave__bar {
   flex: 1 1 auto; min-width: 1px; border-radius: var(--r-full);
   background: var(--wave-idle);
-  transition: background var(--d-fast) linear, transform var(--d-base) var(--ease-out);
+  /* 静止口径（见 README「音浪的静止口径」）：暂停时脚本把每条改到同一个静止档、整排同帧落 6%，
+     所以 `height` 必须有过渡——没有它就是一帧砸平，读成「断了一下」而不是「躺平」。
+     曲线与波浪线那条静止轴同源（REST_EASE 每帧逼近），这里用 --d-slow 对位。
+     `transform` 那条沿用原稿不动：竖条的律动早已交还画布（下面 `.wave__bars` 让位那段），
+     这一层唯一改 transform 的是 `.is-head` 那枚 scaleY(1.16)。 */
+  transition: background var(--d-fast) linear, transform var(--d-base) var(--ease-out),
+              height var(--d-slow) var(--ease-out);
   transform-origin: center;
 }
 .wave__bar.is-played { background: var(--wave-play); }

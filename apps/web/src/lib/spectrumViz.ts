@@ -72,8 +72,21 @@ export interface SpectrumParams {
   pulseMix: number;
   /** 静档留一小截：CSS 竖条是 `16% + v·84%`，同形制 */
   minH: number;
+  /**
+   * 静止（没在出声）时的底高，取代 `minH`。0.06 = 行高的 6%，与 `lib/wave.ts` 的
+   * `WAVE_REST_BAR_PCT` 同档——两条渲染路（CSS 静态柱 / 本画布）必须落在同一档高度，
+   * 否则画布接管那一刻整排会跳一下。0.16 那一档是给「有内容但这一档很安静」留的，
+   * 静止态不是安静而是**没在播**，读起来要是一条平带，不是矮梳齿。
+   */
+  restMinH: number;
   /** 包络淡化的每帧逼近系数：60fps 下 τ≈250ms，与 decay 同为帧基 */
   envRate: number;
+  /**
+   * 静止因子（`restMix`）的每帧逼近系数：决定底高从 `minH` 滑到 `restMinH` 有多快。
+   * 柱高本身的下落由既有 `decay` 负责，两者量级接近才读成「一起落回静止」；
+   * 这里比 `decay` 略快（τ≈100ms），免得出现「柱子已经矮了、底还在 16%」那种拖尾。
+   */
+  restRate: number;
   /** 低频发光：宽带低频能量给「厚度」，脉冲给「起拍那一击」 */
   glow: number;
   glowRef: number;
@@ -119,7 +132,9 @@ export const SPECTRUM_DEFAULTS: SpectrumParams = {
   shapeMix: 1.0,
   pulseMix: 0.25,
   minH: 0.16,
+  restMinH: 0.06,
   envRate: 0.09,
+  restRate: 0.16,
   glow: 1,
   glowRef: 0.16,
   glowGain: 0.5,
@@ -327,15 +342,20 @@ export interface SpectrumEngine {
   setViewport: (cssW: number, cssH: number, dpr: number) => boolean;
   /** 播放头比例；传非数或 <0 撤掉进度着色 */
   setProgress: (ratio: number) => void;
-  /** 曲目振幅包络（0..1）：暂停时柱高回落到它，而不是趴成一条直线 */
+  /**
+   * 曲目振幅包络（0..1）：现在只在 `poseStill()`（关动效 + 真在出声）那一步顶上来，
+   * 让冻结态的静帧仍然是「这首歌的波形」。跑帧路径的暂停不再回落它——
+   * 暂停 / 停止 / 没选曲的终态是一条 `restMinH` 高的平带（见 `restMix`）。
+   */
   setEnvelope: (env: readonly number[] | null) => void;
   /** 换曲 / 换源 / 建图失败：AGC 与平滑态清零 */
   reset: () => void;
   /**
-   * 冻结态（关动效 / 系统减弱动效）直接摆成静止包络：`blendHeights` 的渐变是每帧逼近，
-   * 而跑帧本身就是动效，所以这里一步到位，让这一行静止时仍是「这首歌的波形」而不是平地。
-   * 设计稿没有这一步——它靠 `barHeight` 在绘制期取值，冻结时 `mix` 停在 0，静帧就是平的梳齿；
-   * 而 apps/web 这一行关动效后本来显示的是 CSS 静态柱（真包络），照搬会把那截信息丢掉。
+   * 冻结态（关动效 / 系统减弱动效）**且真在出声**时一步摆到位：`blendHeights` 的淡化是每帧逼近，
+   * 而跑帧本身就是动效，所以这里直接给终值——这一行仍要说得出「这首歌长什么样」。
+   * 没在出声的情况不在这里表达：宿主那一支直接把这一行交还 CSS 静态柱（`rest` 已经把它压平），
+   * 挂着接管标志画一条平地反而两头不一致。
+   * 设计稿没有这一步——它靠 `barHeight` 在绘制期取值，冻结时 `mix` 停在 0，静帧就是平的梳齿。
    */
   poseStill: () => void;
   /** 推一帧。返回 false = 没有真读数（不接管这一行） */
@@ -348,6 +368,8 @@ export interface SpectrumEngine {
   heights: () => ArrayLike<number>;
   /** 发光量（0..1，含 bloomGain 上限），测试与调试读数用 */
   glowAmount: () => number;
+  /** 静止因子（0..1，1 = 整排压平）：测试与调试读数用，宿主不参与决策 */
+  readonly restMix: number;
   paint: (g: CanvasRenderingContext2D, pal: SpectrumPalette) => void;
 }
 
@@ -384,6 +406,14 @@ export function createSpectrumEngine(opts: SpectrumEngineOptions): SpectrumEngin
   let env: readonly number[] | null = null;
   /** 包络混合：暂停时爬到 1（柱高交给静止包络），恢复播放落回 0。直接切会跳一下 */
   let envMix = 0;
+  /**
+   * 静止因子（0 = 按实时谱起峰，1 = 底高换到静止档 `restMinH`）：暂停 / 停止 / 没有曲目时爬到 1。
+   * 与 `envMix` 是两件事——`envMix` 决定柱高的**真源**是实时谱还是这首歌的静态包络，
+   * `restMix` 决定这一行的**底**有多高；配合 `process` 里既有的 `decay`（把柱高收敛到 0），
+   * 静止态读出来就是一条平带。产品口径是平直而不是「留在最后一帧的活形状 / 定格成波形」
+   * （见根 README「界面收敛」与 `lib/wave.ts` 的 `WAVE_RIDGE_REST_AMP`）。
+   */
+  let restMix = 0;
 
   /* --- 帧预算 --- */
   const stats: SpectrumStats = { frames: 0, hidden: 0, ema: 16, fps: 60, slow: 0, degrade: 0 };
@@ -447,7 +477,14 @@ export function createSpectrumEngine(opts: SpectrumEngineOptions): SpectrumEngin
     return true;
   }
 
-  /** 交叉淡化：实时谱按 envMix 向静止包络靠；包络数组长度与条数无关，按 i/n 取整映射 */
+  /**
+   * 交叉淡化：把实时谱按 envMix 向静止包络靠。
+   *
+   * 跑帧时 envMix 只朝 **0** 走（见 `process`），所以这里在动画态的实际作用是把 `poseStill`
+   * 摆上去的那张包络脸平滑收回；包络数组长度与条数无关，按 i/n 取整映射。
+   * 「压平」不在这里做：柱高由既有的 `decay`（每帧 ×0.86 收敛到 0）落下来，底高由绘制期
+   * 从 `minH` 滑到 `restMinH` 收细——两条叠起来就是「缓缓躺平成一条平带」，不需要第三个乘子。
+   */
   function blendHeights(): void {
     const m = env ? env.length : 0;
     for (let i = 0; i < n; i++) {
@@ -461,10 +498,14 @@ export function createSpectrumEngine(opts: SpectrumEngineOptions): SpectrumEngin
 
   /**
    * 一帧：raw →（冷启动播种）AGC z → shape × presence → 平滑 → 叠脉冲。
-   * `live` 为假（暂停 / 无曲目 / 被策略拦住）时整组按 decay 收敛，不读谱。
+   * `live` 为假（暂停 / 无曲目 / 被策略拦住）时整组按 decay 收敛、不读谱，并把静止因子推向 1，
+   * 于是柱高一边落向 0、一边把底高换到静止档 —— 这一行读成平带，只有真在出声才起峰。
    */
   function process(real: boolean, live: boolean): void {
-    envMix += ((live || !env ? 0 : 1) - envMix) * P.envRate;
+    /* 暂停不再把柱高交给静止包络（旧口径是「定格成这首歌的波形」，与「平直」冲突）：
+       envMix 在跑帧路径里恒朝 0，包络只在 poseStill 摆冻结静帧那一步顶上来 */
+    envMix += (0 - envMix) * P.envRate;
+    restMix += ((live ? 0 : 1) - restMix) * P.restRate;
     if (!live) {
       for (let i = 0; i < n; i++) {
         level[i] *= P.decay;
@@ -614,8 +655,9 @@ export function createSpectrumEngine(opts: SpectrumEngineOptions): SpectrumEngin
   }
 
   /**
-   * 画一帧。柱高走 heights()（实时谱与静止包络的交叉淡化结果），柱色按播放头分已播/未播——
-   * 这一行的底色就是进度反馈（seek 在右栏 `.slider--seek`），它不只是一条频谱。
+   * 画一帧。柱高走 heights()（实时谱的平滑结果，冻结静帧才掺包络），
+   * 柱色按播放头分已播/未播——这一行的底色就是进度反馈（seek 在右栏 `.slider--seek`），
+   * 它不只是一条频谱。
    * 已播/未播分两趟画：每根换一次 fillStyle（尤其指向渐变对象）实测比多跑一趟循环贵。
    */
   function paint(g: CanvasRenderingContext2D, pal: SpectrumPalette): void {
@@ -626,7 +668,12 @@ export function createSpectrumEngine(opts: SpectrumEngineOptions): SpectrumEngin
     const half = height / 2;
     /* gap 只在 barGeometry 里参与算条宽，这里要的是步距与条宽 */
     const { barWidth, step } = barGeometry(width, n, P.gapPx);
-    const stub = Math.max(1, half * P.minH);
+    /* 底高随静止因子从 minH 滑到 restMinH：缓动途中读得出「落回」，满档就是一条平带 */
+    const mh = P.minH + (P.restMinH - P.minH) * restMix;
+    const stub = Math.max(1, half * mh);
+    /* 绘制下限同样按静止因子收：h[i] 已被压向 0，沿用 drawFloor 会把整排跳过去，
+       已播/未播的分色（也就是这一行唯一的进度反馈）就跟着没了 */
+    const floor = P.drawFloor * (1 - restMix);
 
     /* 静止底：一条极淡的梳齿，让「有画面没声音」和「静音」在界面上不是一回事 */
     g.fillStyle = pal.barIdle;
@@ -636,20 +683,20 @@ export function createSpectrumEngine(opts: SpectrumEngineOptions): SpectrumEngin
     const h = sh;
     g.fillStyle = pal.barUnplayed;
     for (let i = head + 1; i < n; i++) {
-      if (h[i] < P.drawFloor) continue;
-      capsule(g, i * step, axis, barWidth, barHeightPx(half, h[i], P.minH) * 2);
+      if (h[i] < floor) continue;
+      capsule(g, i * step, axis, barWidth, barHeightPx(half, h[i], mh) * 2);
     }
     const gradient = ensureGrad(g, pal, axis, half);
     g.fillStyle = gradient ?? pal.barMid;
     for (let i = 0; i <= head; i++) {
-      if (h[i] < P.drawFloor) continue;
-      capsule(g, i * step, axis, barWidth, barHeightPx(half, h[i], P.minH) * 2);
+      if (h[i] < floor) continue;
+      capsule(g, i * step, axis, barWidth, barHeightPx(half, h[i], mh) * 2);
     }
     /* 播放头那一根：CSS 是 `.wave__bar.is-head` 换 --wave-head 并 scaleY(1.16)，同形制 */
     if (progress >= 0 && head >= 0 && head < n) {
       const hv = Math.min(1, h[head] * P.headGain);
       g.fillStyle = pal.head;
-      capsule(g, head * step, axis, barWidth, barHeightPx(half, hv, P.minH) * 2);
+      capsule(g, head * step, axis, barWidth, barHeightPx(half, hv, mh) * 2);
     }
     /* 低频发光：同一批柱形再叠一遍 lighter，不扩边——扩边会吃掉 2px 条距，
        整排糊成一条带，圆角一裁就读成「柱子后面有块底板」。这里只让柱子自己变亮。 */
@@ -658,8 +705,8 @@ export function createSpectrumEngine(opts: SpectrumEngineOptions): SpectrumEngin
       g.globalCompositeOperation = 'lighter';
       g.fillStyle = rgbaString(pal.glowTint, glowA);
       for (let i = 0; i < n; i++) {
-        if (h[i] < P.drawFloor) continue;
-        capsule(g, i * step, axis, barWidth, barHeightPx(half, h[i], P.minH) * 2);
+        if (h[i] < floor) continue;
+        capsule(g, i * step, axis, barWidth, barHeightPx(half, h[i], mh) * 2);
       }
       g.restore();
     }
@@ -701,12 +748,19 @@ export function createSpectrumEngine(opts: SpectrumEngineOptions): SpectrumEngin
     },
     reset,
     poseStill() {
+      /* 关动效但在出声：这一帧摆成「这首歌的波形」，envMix 一步到位（没有下一帧去缓动它）；
+         静止因子按同一趟归零，否则从暂停态直接进静帧会带着一层压平的底高 */
       envMix = env ? 1 : 0;
+      restMix = 0;
       blendHeights();
     },
     advance,
     heights() {
       return sh;
+    },
+    /** 静止因子（0..1）：测试与调试读数用，宿主不参与决策 */
+    get restMix() {
+      return restMix;
     },
     glowAmount() {
       return glowA;
